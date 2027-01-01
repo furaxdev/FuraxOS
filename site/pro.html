@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FuraxOS Pro</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #0b0b0d; color: #e8e6e3;
+         font: 16px/1.55 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { padding: 22px 28px; border-bottom: 1px solid #1d1d22; display: flex;
+           justify-content: space-between; align-items: center; }
+  header b { letter-spacing: .02em; }
+  header a { color: #9b8cff; text-decoration: none; font-size: 14px; }
+  main { max-width: 920px; margin: 0 auto; padding: 56px 28px 80px; }
+  h1 { font-size: 40px; line-height: 1.1; margin: 0 0 10px; letter-spacing: -.02em; }
+  p.lead { color: #a1a1aa; font-size: 18px; margin: 0 0 40px; max-width: 640px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 18px; }
+  .card { border: 1px solid #22222a; border-radius: 14px; padding: 22px; background: #101014; }
+  .card h2 { margin: 0 0 6px; font-size: 18px; }
+  .price { font-size: 30px; font-weight: 700; margin: 8px 0 14px; }
+  .price small { font-size: 14px; font-weight: 400; color: #a1a1aa; }
+  ul { margin: 0 0 18px; padding-left: 18px; color: #c8c8cf; font-size: 14.5px; }
+  li { margin: 4px 0; }
+  .btn { display: inline-block; border-radius: 10px; padding: 11px 16px; font-weight: 600;
+         text-decoration: none; font-size: 15px; }
+  .btn.primary { background: #9b8cff; color: #0b0b0d; }
+  .btn.ghost { border: 1px solid #33333d; color: #e8e6e3; }
+  pre { background: #0e0e12; border: 1px solid #22222a; border-radius: 10px; padding: 14px;
+        overflow-x: auto; font-size: 13.5px; }
+  footer { color: #6b6b75; font-size: 13px; padding: 0 28px 40px; text-align: center; }
+</style>
+</head>
+<body>
+<header>
+  <b>FuraxOS&nbsp;Pro</b>
+  <a href="https://github.com/furaxdev/FuraxOS">GitHub ↗</a>
+</header>
+<main>
+  <h1>FuraxOS Pro</h1>
+  <p class="lead">Le profil de sécurité renforcé de FuraxOS : 11 réglages de durcissement
+     noyau, antivirus avec quarantaine, mises à jour atomiques avec rollback.
+     Une clé suffit.</p>
+
+  <div class="cards">
+    <div class="card">
+      <h2>Free Personal Token</h2>
+      <div class="price">Gratuit <small>· perso · 5 machines</small></div>
+      <ul>
+        <li>durcissement complet (sysctls <code>99-pro.conf</code>)</li>
+        <li>antivirus <code>osctl av</code> + surveillance</li>
+        <li>slots A/B avec rollback automatique</li>
+        <li>clé sans expiration</li>
+      </ul>
+      <a class="btn primary" href="#get">Obtenir une clé</a>
+    </div>
+
+    <div class="card">
+      <h2>FuraxOS Pro</h2>
+      <div class="price">Payant <small>· par machine / an</small></div>
+      <ul>
+        <li>machines illimitées</li>
+        <li>canal de mises à jour étendu</li>
+        <li>support prioritaire</li>
+      </ul>
+      <a class="btn ghost" href="#get">Acheter</a>
+    </div>
+  </div>
+
+  <h2 id="get" style="margin-top:46px;font-size:20px">Attacher la clé</h2>
+  <pre>sudo osctl pro attach FX1-XXXX-XXXX-XXXX
+osctl pro status
+# FuraxOS Pro : attaché — clé FX1-****-****-4EEB</pre>
+
+  <p style="color:#a1a1aa;font-size:14px">
+    La clé est vérifiée hors ligne (format + checksum) puis enregistrée dans
+    <code>/etc/osctl/pro.conf</code>. Sans clé, <code>osctl pro attach</code> affiche la marche à suivre.
+  </p>
+</main>
+<footer>FuraxOS — le système. Code source privé · releases publiques sur GitHub.</footer>
+</body>
+</html>

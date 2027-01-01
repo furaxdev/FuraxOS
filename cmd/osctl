@@ -976,39 +976,70 @@ net.ipv4.conf.all.send_redirects:0 net.ipv4.conf.all.accept_source_route:0
 fs.protected_hardlinks:1 fs.protected_symlinks:1 net.ipv6.conf.all.accept_ra:0"
 
 pro_enabled() { [ -f "$PROCONF" ] && grep -q '^enabled=1' "$PROCONF" 2>/dev/null; }
+pro_token()   { sed -n 's/^token=//p' "$PROCONF" 2>/dev/null | head -1; }
+
+# clé FuraxOS Pro : FX1-XXXX-XXXX-CCCC  (CCCC = 4 premiers hex du sha256 de "FX1-XXXX-XXXX")
+pro_key_valid() {
+  case "$1" in FX1-????-????-????) ;; *) return 1 ;; esac
+  body=$(printf '%s' "$1" | sed 's/-[^-]*$//')
+  chk=${1##*-}
+  calc=$(printf '%s' "$body" | sha256sum | awk '{print toupper(substr($1, 1, 4))}')
+  [ "$chk" = "$calc" ]
+}
+
+pro_mask() { # FX1-AB12-CD34-9F2E -> FX1-****-****-9F2E
+  case "$1" in FX1-????-????-????) printf 'FX1-****-****-%s\n' "${1##*-}" ;; *) printf '%s\n' "$1" ;; esac
+}
+
+pro_harden() { # applique les sysctls Pro
+  n=0
+  for kv in $PRO_SYSCTL; do
+    k=${kv%%:*}; v=${kv##*:}; pp=$(sysctl_path "$k")
+    [ -w "$pp" ] || continue
+    printf '%s\n' "$v" > "$pp" 2>/dev/null && n=$((n + 1))
+  done
+  mkdir -p /etc/sysctl.d
+  { echo "# FuraxOS Pro — durcissement renforcé"
+    for kv in $PRO_SYSCTL; do printf '%s = %s\n' "${kv%%:*}" "${kv##*:}"; done; } > /etc/sysctl.d/99-pro.conf
+  printf '%s\n' "$n"
+}
 
 cmd_pro() {
-  sub="${1:-status}"
+  sub="${1:-status}"; shift 2>/dev/null || true
   case "$sub" in
-    enable|on)
-      [ -w / ] || die "pro enable doit tourner en root"
-      mkdir -p /etc/osctl && printf 'enabled=1\nprofile=pro\n' > "$PROCONF"
-      n=0
-      for kv in $PRO_SYSCTL; do
-        k=${kv%%:*}; v=${kv##*:}; pp=$(sysctl_path "$k")
-        [ -w "$pp" ] || continue
-        printf '%s\n' "$v" > "$pp" 2>/dev/null && n=$((n + 1))
-      done
-      mkdir -p /etc/sysctl.d
-      { echo "# FuraxOS Pro — durcissement renforcé"
-        for kv in $PRO_SYSCTL; do printf '%s = %s\n' "${kv%%:*}" "${kv##*:}"; done; } > /etc/sysctl.d/99-pro.conf
-      say "FuraxOS Pro activé : $n réglage(s) durcis + /etc/sysctl.d/99-pro.conf"
-      say "  (protection renforcée : kptr/dmesg restreints, ptrace bloqué, redirections coupées)"
+    attach|enable|on)
+      [ -w / ] || die "osctl pro attach doit tourner en root"
+      tok="${1:-}"
+      if [ -z "$tok" ]; then
+        say "FuraxOS Pro demande une clé."
+        say "  clé gratuite (perso, 5 machines) ou payante : https://furaxos.dev/pro"
+        say "  puis : sudo osctl pro attach FX1-XXXX-XXXX-XXXX"
+        return 1
+      fi
+      pro_key_valid "$tok" || die "clé invalide : $tok (format FX1-XXXX-XXXX-XXXX, checksum)"
+      mkdir -p /etc/osctl
+      printf 'enabled=1\nprofile=pro\ntoken=%s\n' "$tok" > "$PROCONF"
+      n=$(pro_harden)
+      say "FuraxOS Pro attaché — clé $(pro_mask "$tok")"
+      say "  $n réglage(s) durcis + /etc/sysctl.d/99-pro.conf"
       return 0 ;;
-    disable|off)
-      [ -w / ] || die "pro disable doit tourner en root"
+    detach|disable|off)
+      [ -w / ] || die "osctl pro detach doit tourner en root"
       rm -f "$PROCONF" /etc/sysctl.d/99-pro.conf 2>/dev/null
-      say "FuraxOS Pro désactivé"; return 0 ;;
+      say "FuraxOS Pro détaché (clé retirée)"; return 0 ;;
     status)
-      if pro_enabled; then say "FuraxOS Pro : ACTIVÉ (profil pro)"; else say "FuraxOS Pro : désactivé"; fi
-      say "  protections : sysctls durcis, ssh clés uniquement (dropbear -w), nftables deny-in"
+      if pro_enabled; then
+        say "FuraxOS Pro : attaché — clé $(pro_mask "$(pro_token)")"
+      else
+        say "FuraxOS Pro : non attaché (sudo osctl pro attach <clé>)"
+      fi
+      say "  protections : sysctls durcis (99-pro.conf), ssh clés uniquement, nftables deny-in"
       say "  antivirus   : osctl av (scan, quarantaine, surveillance)"
       say "  mises à jour: canal stable + slots A/B avec rollback"
       return 0 ;;
-    *) die "usage: osctl pro enable|disable|status" ;;
+    *) die "usage: osctl pro attach <clé> | detach | status" ;;
   esac
 }
-
 # --- antivirus (v0.7) : signatures + heuristiques + quarantaine ------------
 AVDIR="/var/lib/osctl/av"
 AVDB="$AVDIR/signatures.txt"
@@ -1120,7 +1151,7 @@ Usage: osctl <commande> [options]
   rollback [--reboot]    revient au slot précédent
   apply [--dry-run]      converge la config (hostname, users+clés, ssh, firewall, sysctls)
   diff                   montre ce qui changerait (apply --dry-run)
-  pro enable|disable|status   FuraxOS Pro (durcissement renforcé)
+  pro attach <clé> | detach | status   FuraxOS Pro (clé requise, durcissement renforcé)
   av scan [dirs] | status | update | quarantine | watch   antivirus
   services [--restart|--stop <nom>]  services déclarés (actif/arrêté, pid, commande)
                              un service avec `critical: true` qui meurt = kernel panic
