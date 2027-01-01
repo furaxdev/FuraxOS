@@ -43,3 +43,15 @@ Les retouches cosmétiques (prompt, alias, textes) ne créent pas de version.
 - `osctl services` (état/pid/commande), `--restart <nom>`, `--stop <nom>`
 - fix : `conf_dump` ne mange plus les guillemets des valeurs qui en contiennent (`exec: sh -c '…'`)
 - test VM : `build/test-services.sh` (démarrage par apply, HTTP 8080, kill -9 -> relance, apply idempotent)
+
+## 0.7 — sécurité : FuraxOS Pro + antivirus (version courante)
+- **`osctl pro enable|disable|status`** : profil « Pro » → 11 sysctls durcis de plus
+  (kptr_restrict=2, dmesg_restrict, ptrace_scope=1, rp_filter, syncookies, redirections/source-route
+  coupées, protected_hardlinks/symlinks, accept_ra IPv6), écrits dans `/etc/sysctl.d/99-pro.conf`
+- **`osctl av`** : antivirus
+  - `scan [dirs]` : hash sha256 vs `/var/lib/osctl/av/signatures.txt` + heuristiques
+    (EICAR, `| sh`, `/dev/tcp/`, `base64 -d | sh`, `nc -e`) → **quarantaine**
+    (`/var/lib/osctl/av/quarantine/<sha256>.quar`, chmod 000) + journal `/var/lib/osctl/av/log`
+  - `status`, `update [url|fichier]`, `quarantine [list|clear|restore]`, `watch` (boucle 10 s)
+  - `rcS` lance un scan de surveillance en tâche de fond (`/var/log/av.log`)
+- test VM : `build/test-pro-av.sh` (pro enable + kptr=2, EICAR + |sh détectés/quarantaine, rescan propre)

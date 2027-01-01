@@ -8,7 +8,7 @@ ver_of() { # $1 = fichier os-release -> version
 }
 set -u
 
-VERSION="0.6"
+VERSION="0.7"
 ART="  ███████╗██╗   ██╗██████╗  █████╗ ██╗   ██╗ ██████╗ ███████╗
   ██╔════╝██║   ██║██╔══██╗██╔══██╗╚██╗ ██╔╝██╔═══██╗██╔════╝
   █████╗  ██║   ██║██████╔╝███████║ ╚████╔╝ ██║   ██║███████╗
@@ -967,6 +967,144 @@ cmd_info() {
   return 0
 }
 
+
+# --- FuraxOS Pro (v0.7) : durcissement renforcé, façon "Pro" ---------------
+PROCONF="/etc/osctl/pro.conf"
+PRO_SYSCTL="kernel.kptr_restrict:2 kernel.dmesg_restrict:1 kernel.yama.ptrace_scope:1
+net.ipv4.conf.all.rp_filter:1 net.ipv4.tcp_syncookies:1 net.ipv4.conf.all.accept_redirects:0
+net.ipv4.conf.all.send_redirects:0 net.ipv4.conf.all.accept_source_route:0
+fs.protected_hardlinks:1 fs.protected_symlinks:1 net.ipv6.conf.all.accept_ra:0"
+
+pro_enabled() { [ -f "$PROCONF" ] && grep -q '^enabled=1' "$PROCONF" 2>/dev/null; }
+
+cmd_pro() {
+  sub="${1:-status}"
+  case "$sub" in
+    enable|on)
+      [ -w / ] || die "pro enable doit tourner en root"
+      mkdir -p /etc/osctl && printf 'enabled=1\nprofile=pro\n' > "$PROCONF"
+      n=0
+      for kv in $PRO_SYSCTL; do
+        k=${kv%%:*}; v=${kv##*:}; pp=$(sysctl_path "$k")
+        [ -w "$pp" ] || continue
+        printf '%s\n' "$v" > "$pp" 2>/dev/null && n=$((n + 1))
+      done
+      mkdir -p /etc/sysctl.d
+      { echo "# FuraxOS Pro — durcissement renforcé"
+        for kv in $PRO_SYSCTL; do printf '%s = %s\n' "${kv%%:*}" "${kv##*:}"; done; } > /etc/sysctl.d/99-pro.conf
+      say "FuraxOS Pro activé : $n réglage(s) durcis + /etc/sysctl.d/99-pro.conf"
+      say "  (protection renforcée : kptr/dmesg restreints, ptrace bloqué, redirections coupées)"
+      return 0 ;;
+    disable|off)
+      [ -w / ] || die "pro disable doit tourner en root"
+      rm -f "$PROCONF" /etc/sysctl.d/99-pro.conf 2>/dev/null
+      say "FuraxOS Pro désactivé"; return 0 ;;
+    status)
+      if pro_enabled; then say "FuraxOS Pro : ACTIVÉ (profil pro)"; else say "FuraxOS Pro : désactivé"; fi
+      say "  protections : sysctls durcis, ssh clés uniquement (dropbear -w), nftables deny-in"
+      say "  antivirus   : osctl av (scan, quarantaine, surveillance)"
+      say "  mises à jour: canal stable + slots A/B avec rollback"
+      return 0 ;;
+    *) die "usage: osctl pro enable|disable|status" ;;
+  esac
+}
+
+# --- antivirus (v0.7) : signatures + heuristiques + quarantaine ------------
+AVDIR="/var/lib/osctl/av"
+AVDB="$AVDIR/signatures.txt"
+AVLOG="$AVDIR/log"
+AVQUAR="$AVDIR/quarantine"
+AV_EICAR='EICAR-STANDARD-ANTIVIRUS-TEST-FILE'
+AV_URL="${OSCTL_AV_URL:-https://raw.githubusercontent.com/furaxdev/fpkg-repo/main/av/signatures.txt}"
+
+av_init() { mkdir -p "$AVDIR" "$AVQUAR" 2>/dev/null; }
+
+av_quarantine() { # <fichier> <signature>
+  av_init
+  _qh=$(sha256sum "$1" 2>/dev/null | awk '{print $1}')
+  [ -n "$_qh" ] || _qh="inconnu"
+  mv "$1" "$AVQUAR/$_qh.quar" 2>/dev/null || cp "$1" "$AVQUAR/$_qh.quar" 2>/dev/null
+  chmod 000 "$AVQUAR/$_qh.quar" 2>/dev/null
+  printf '%s|%s|%s|%s\n' "$(date +%s 2>/dev/null)" "$1" "$2" "$_qh" >> "$AVLOG" 2>/dev/null
+  say "  QUARANTAINE : $1  [$2]  (sha256 $_qh)"
+  return 0
+}
+
+av_scan_dirs() {
+  av_init
+  hitf="/tmp/osctl-av.$$"
+  : > "$hitf"
+  for d in "$@"; do
+    [ -d "$d" ] || continue
+    find "$d" -xdev -type f 2>/dev/null > "/tmp/osctl-avlist.$$"
+    while IFS= read -r f; do
+      [ -f "$f" ] || continue
+      [ "$(wc -c < "$f" 2>/dev/null || echo 0)" -gt 5242880 ] && continue
+      h=$(sha256sum "$f" 2>/dev/null | awk '{print $1}')
+      sig=""
+      if [ -f "$AVDB" ] && [ -n "$h" ] && grep -q "^$h|" "$AVDB" 2>/dev/null; then
+        sig=$(grep "^$h|" "$AVDB" | head -1 | cut -d'|' -f2-)
+      fi
+      if [ -z "$sig" ] && grep -qF "$AV_EICAR" "$f" 2>/dev/null; then sig="eicar-test"; fi
+      if [ -z "$sig" ] && grep -qlE '\| *(sh|bash)$|/dev/tcp/|base64 -d *\| *(sh|bash)|nc -e' "$f" 2>/dev/null; then
+        sig="heuristique:telechargement-vers-shell"
+      fi
+      [ -n "$sig" ] && printf '%s\t%s\n' "$f" "$sig" >> "$hitf"
+    done < "/tmp/osctl-avlist.$$"
+    rm -f "/tmp/osctl-avlist.$$"
+  done
+  printf '%s' "$hitf"
+}
+
+cmd_av() {
+  sub="${1:-status}"; shift 2>/dev/null || true
+  case "$sub" in
+    scan)
+      dirs="$*"; [ -n "$dirs" ] || dirs="/tmp /var/tmp /dev/shm /data /home /root"
+      say "Scan antivirus : $dirs"
+      hitf=$(av_scan_dirs $dirs)
+      n=0
+      while IFS='	' read -r f sig; do
+        [ -n "$f" ] || continue
+        av_quarantine "$f" "$sig"; n=$((n + 1))
+      done < "$hitf"
+      rm -f "$hitf"
+      say "Scan terminé : $n menace(s) neutralisée(s)"
+      [ "$n" -eq 0 ]; return $? ;;
+    update)
+      av_init
+      src="${1:-$AV_URL}"
+      if [ -f "$src" ]; then cp "$src" "$AVDB" 2>/dev/null; else
+        wget -q -O "$AVDB.tmp" "$src" 2>/dev/null && mv "$AVDB.tmp" "$AVDB" || { rm -f "$AVDB.tmp"; die "signatures injoignables: $src"; }
+      fi
+      say "signatures mises à jour : $(grep -c . "$AVDB" 2>/dev/null || echo 0) entrée(s)"; return 0 ;;
+    status)
+      av_init
+      say "Antivirus FuraxOS"
+      say "  signatures : $(grep -c . "$AVDB" 2>/dev/null || echo 0) hash(es) de fichiers + heuristiques (EICAR, |sh, /dev/tcp, nc -e)"
+      say "  quarantaine : $(ls "$AVQUAR" 2>/dev/null | wc -l | tr -d ' ') fichier(s)"
+      say "  dernier scan: $(tail -1 "$AVLOG" 2>/dev/null | cut -d'|' -f1 || echo jamais)"
+      return 0 ;;
+    quarantine|q)
+      sub2="${1:-list}"
+      case "$sub2" in
+        list|ls) ls -l "$AVQUAR" 2>/dev/null || say "quarantaine vide" ;;
+        restore) n="${2:-}"; [ -f "$AVQUAR/$n.quar" ] || die "introuvable: $n"
+                 f=$(grep "|$n\$" "$AVLOG" 2>/dev/null | tail -1 | cut -d'|' -f2)
+                 chmod 600 "$AVQUAR/$n.quar"; cp "$AVQUAR/$n.quar" "${f:-/tmp/$n.restored}"; say "restauré -> ${f:-/tmp/$n.restored}" ;;
+        clear) rm -f "$AVQUAR"/*.quar 2>/dev/null; say "quarantaine vidée" ;;
+      esac
+      return 0 ;;
+    watch)
+      say "surveillance antivirus (toutes les 10 s, CTRL-C pour arrêter)"
+      while :; do
+        av_scan_dirs /tmp /var/tmp /dev/shm /data /home /root >/dev/null 2>&1
+        sleep 10
+      done ;;
+    *) die "usage: osctl av scan [dirs] | update [url|fichier] | status | quarantine [list|clear] | watch" ;;
+  esac
+}
+
 usage() {
   cat <<EOF
 osctl $VERSION — le contrôle de FuraxOS
@@ -982,6 +1120,8 @@ Usage: osctl <commande> [options]
   rollback [--reboot]    revient au slot précédent
   apply [--dry-run]      converge la config (hostname, users+clés, ssh, firewall, sysctls)
   diff                   montre ce qui changerait (apply --dry-run)
+  pro enable|disable|status   FuraxOS Pro (durcissement renforcé)
+  av scan [dirs] | status | update | quarantine | watch   antivirus
   services [--restart|--stop <nom>]  services déclarés (actif/arrêté, pid, commande)
                              un service avec `critical: true` qui meurt = kernel panic
   info                   fiche du système (version, codename, noyau, uptime, slot, paquets)
@@ -1008,6 +1148,8 @@ case "${1:-}" in
   doctor)  shift; cmd_doctor "${1:-}" ;;
   info|about|os-info) shift; cmd_info "$@" ;;
   services|svc) shift; cmd_services "$@" ;;
+  pro)     shift; cmd_pro "$@" ;;
+  av)      shift; cmd_av "$@" ;;
   pkg)     shift; cmd_pkg "$@" ;;
   key)     shift; cmd_key "$@" ;;
   ""|-h|--help|help) usage ;;
