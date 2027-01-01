@@ -1,10 +1,10 @@
-/* FuraxOS — client API (backend Render : https://furaxos-api-d5jh.onrender.com)
+/* FuraxOS — client API (backend Render : https://furaxos-api-3ao2.onrender.com)
    Le token de session est stocké dans localStorage (furaxos.token).
    Mots de passe : PBKDF2 côté serveur, jamais envoyés ailleurs qu'en HTTPS.
 */
 (function () {
   'use strict';
-  const API = 'https://furaxos-api-d5jh.onrender.com';
+  const API = 'https://furaxos-api-3ao2.onrender.com';
   const K_TOKEN = 'furaxos.token';
 
   const token = () => localStorage.getItem(K_TOKEN);
