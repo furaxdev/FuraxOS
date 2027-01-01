@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="../style.css">
 <style>
   .dash{padding:44px 0 10px}
   .dash h1{font-size:clamp(28px,3.6vw,40px);margin-bottom:4px}
@@ -40,10 +40,10 @@
 <body>
 <header>
   <div class="wrap bar">
-    <a class="brand" href="./">FuraxOS</a>
+    <a class="brand" href="../">FuraxOS</a>
     <nav aria-label="Navigation principale">
-      <a href="pro.html">Pro</a>
-      <a href="dashboard.html" aria-current="page">Dashboard</a>
+      <a href="../pro/">Pro</a>
+      <a href="../dashboard/" aria-current="page">Dashboard</a>
       <a href="https://github.com/furaxdev/FuraxOS/releases">Releases</a>
       <a href="#" id="logout">Déconnexion</a>
     </nav>
@@ -90,15 +90,15 @@
 <footer>
   <div class="wrap bar">
     <span>FuraxOS — releases et documentation publiques.</span>
-    <span><a href="./">Accueil</a> · <a href="pro.html">Pro</a></span>
+    <span><a href="../">Accueil</a> · <a href="../pro/">Pro</a></span>
   </div>
 </footer>
 
-<script src="auth.js"></script>
+<script src="../auth.js"></script>
 <script>
 (function(){
   const u = FuraxAuth.current();
-  if (!u) { location.replace('login.html'); return; }
+  if (!u) { location.replace('../login/'); return; }
 
   const mask = k => k ? k.replace(/^FX1-....-....-/,'FX1-****-****-') : '—';
   const fmt = d => new Date(d).toLocaleDateString('fr-FR', {year:'numeric',month:'short',day:'numeric'});
@@ -129,7 +129,7 @@
   });
 
   document.getElementById('logout').addEventListener('click', (e) => {
-    e.preventDefault(); FuraxAuth.logout(); location.href = 'login.html';
+    e.preventDefault(); FuraxAuth.logout(); location.href = '../login/';
   });
 })();
 </script>
