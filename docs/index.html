@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FuraxOS — le système simple pour VPS</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #0b0b0d; color: #e8e6e3;
+         font: 16px/1.6 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { padding: 20px 28px; border-bottom: 1px solid #1d1d22; display: flex;
+           justify-content: space-between; align-items: center; }
+  nav a { color: #a1a1aa; text-decoration: none; margin-left: 18px; font-size: 14px; }
+  nav a:hover { color: #e8e6e3; }
+  main { max-width: 900px; margin: 0 auto; padding: 72px 28px 90px; }
+  h1 { font-size: 46px; line-height: 1.05; letter-spacing: -.025em; margin: 0 0 14px; }
+  h1 span { color: #9b8cff; }
+  p.lead { color: #a1a1aa; font-size: 18.5px; max-width: 620px; margin: 0 0 34px; }
+  .cta { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 56px; }
+  .btn { border-radius: 10px; padding: 12px 18px; font-weight: 600; text-decoration: none;
+         font-size: 15px; }
+  .btn.primary { background: #9b8cff; color: #0b0b0d; }
+  .btn.ghost { border: 1px solid #33333d; color: #e8e6e3; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 16px; }
+  .box { border: 1px solid #22222a; border-radius: 12px; padding: 18px; background: #101014; }
+  .box b { display: block; margin-bottom: 4px; font-size: 15px; }
+  .box small { color: #a1a1aa; font-size: 14px; }
+  pre { background: #0e0e12; border: 1px solid #22222a; border-radius: 10px; padding: 16px;
+        overflow-x: auto; font-size: 13.5px; margin-top: 40px; }
+  footer { color: #6b6b75; font-size: 13px; text-align: center; padding: 0 28px 40px; }
+</style>
+</head>
+<body>
+<header>
+  <b>FuraxOS</b>
+  <nav>
+    <a href="pro.html">Pro</a>
+    <a href="https://github.com/furaxdev/FuraxOS/releases">Releases</a>
+    <a href="https://github.com/furaxdev/FuraxOS">GitHub</a>
+  </nav>
+</header>
+<main>
+  <h1>Le système <span>simple</span> pour VPS.</h1>
+  <p class="lead">Noyau Linux 6.12, 405 commandes natives, configuration dans un seul fichier,
+     mises à jour atomiques avec retour arrière automatique.</p>
+
+  <div class="cta">
+    <a class="btn primary" href="https://github.com/furaxdev/FuraxOS/releases/tag/v0.7">Télécharger l'ISO</a>
+    <a class="btn ghost" href="pro.html">FuraxOS Pro</a>
+  </div>
+
+  <div class="grid">
+    <div class="box"><b>Slots A/B</b><small>Mise à jour dans le slot inactif, rollback auto si le boot échoue.</small></div>
+    <div class="box"><b>Un seul fichier</b><small><code>/etc/system.yaml</code> : hostname, utilisateurs, ssh, firewall, services.</small></div>
+    <div class="box"><b>Paquets .fpkg</b><small>Installation, conversion .deb/Arch, dépôt communautaire.</small></div>
+    <div class="box"><b>Sécurité</b><small>Pro (durcissement), antivirus avec quarantaine, services critiques surveillés.</small></div>
+  </div>
+
+  <pre># booter en VM
+qemu-system-x86_64 -m 256 -cdrom furaxos-0.7-x86_64.iso
+
+# se connecter / configurer
+osctl status
+osctl apply
+osctl info</pre>
+</main>
+<footer>FuraxOS — releases et docs publiques · code source privé</footer>
+</body>
+</html>
