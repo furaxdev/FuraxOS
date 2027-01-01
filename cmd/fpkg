@@ -1,0 +1,710 @@
+#!/bin/sh
+# fpkg — gestionnaire de paquets de FuraxOS (façon apt)
+#
+#   sudo fpkg update            met à jour la liste des paquets
+#   sudo fpkg upgrade           met à jour les paquets installés
+#   sudo fpkg install <nom|fichier.fpkg|url> ...
+#   sudo fpkg remove <nom>
+#   fpkg search <mot>     fpkg show <nom>     fpkg list
+#   fpkg mkrepo <dossier>  (fabrique index.txt pour un dépôt)
+#
+# Dépôts : /etc/fpkg/sources.list  (une ligne par dépôt : « deb <url-base> »)
+# Index   : <url-base>/index.txt  (lignes : name|version|deps|sha256|fichier|description)
+# Base locale : /var/lib/fpkg (db/*.json + cache/) — FPKG_DB pour tester ailleurs.
+
+VERSION="1.0"
+PKGDB="${FPKG_DB:-/var/lib/fpkg}"
+CACHE="$PKGDB/cache"
+SOURCES="${FPKG_SOURCES:-/etc/fpkg/sources.list}"
+OSCTL="${OSCTL_BIN:-osctl}"
+
+say() { printf '%s\n' "$*"; }
+die() { printf 'E: %s\n' "$*" >&2; exit 1; }
+
+need_root() {
+  [ "$(id -u)" = 0 ] && return 0
+  [ -n "${FPKG_TEST:-}" ] && return 0   # tests hors root (base temporaire)
+  die "vous devez être root (essayez « sudo fpkg $1 »)"
+}
+
+# ---------------------------------------------------------------- versions
+# renvoie 0 si $1 > $2 (comparaison par morceaux numériques)
+ver_gt() {
+  awk -v a="$1" -v b="$2" 'BEGIN {
+    na = split(a, x, "."); nb = split(b, y, ".");
+    n = (na > nb ? na : nb);
+    for (i = 1; i <= n; i++) {
+      p = (i <= na ? x[i] : "0") + 0; q = (i <= nb ? y[i] : "0") + 0;
+      if (p > q) exit 0;
+      if (p < q) exit 1;
+    }
+    exit 1;
+  }'
+}
+
+# ---------------------------------------------------------------- dépôts
+repo_urls() {
+  [ -f "$SOURCES" ] || return 0
+  while IFS= read -r line; do
+    case "$line" in ''|\#*) continue ;; esac
+    set -- $line
+    [ "$1" = deb ] || continue
+    [ -n "${2:-}" ] && printf '%s\n' "$2"
+  done < "$SOURCES"
+}
+
+cmd_update() {
+  need_root update
+  mkdir -p "$CACHE" || die "cache inutilisable: $CACHE"
+  n=0
+  urls=$(repo_urls)
+  if [ -z "$urls" ]; then
+    say "Aucun dépôt configuré dans $SOURCES"
+    say "Exemple : echo 'deb https://exemple.tld/fpkg' > $SOURCES"
+    exit 1
+  fi
+  i=0
+  for u in $urls; do
+    i=$((i + 1))
+    t="$CACHE/index-$i.txt"
+    say "Lecture de la liste des paquets depuis $u ..."
+    if ! wget -q -O "$t.new" "$u/index.txt"; then
+      rm -f "$t.new"
+      say "  Avertissement : dépôt injoignable : $u"
+      continue
+    fi
+    if wget -q -O "$t.sha.new" "$u/index.txt.sha256" 2>/dev/null; then
+      want=$(awk '{print $1}' "$t.sha.new"); got=$(sha256sum "$t.new" | awk '{print $1}')
+      if [ -n "$want" ] && [ "$want" != "$got" ]; then
+        say "  ERREUR : index corrompu pour $u (sha256)"; rm -f "$t.new" "$t.sha.new"; continue
+      fi
+      rm -f "$t.sha.new"
+    fi
+    mv "$t.new" "$t"
+    c=$(grep -cv '^\s*\(#.*\)\?$' "$t" 2>/dev/null || echo 0)
+    say "  $c paquet(s) dans ce dépôt"
+    n=$((n + 1))
+  done
+  say "$n dépôt(s) lus."
+}
+
+# index consolidé : name|ver|deps|sha|url|desc (une ligne par paquet, la plus récente gagne)
+index_lines() {
+  for f in "$CACHE"/index-*.txt; do
+    [ -f "$f" ] || continue
+    while IFS= read -r l; do
+      case "$l" in ''|\#*) continue ;; esac
+      printf '%s\n' "$l"
+    done < "$f"
+  done
+}
+
+find_pkg() { # <nom> -> ligne d'index (la version la plus haute)
+  want="$1"; best=""; bestv=""
+  for l in $(index_lines | tr ' ' '\001'); do
+    l=$(printf '%s' "$l" | tr '\001' ' ')
+    nm=${l%%|*}
+    [ "$nm" = "$want" ] || continue
+    v=$(printf '%s' "$l" | cut -d'|' -f2)
+    if [ -z "$best" ]; then best="$l"; bestv="$v"
+    elif ver_gt "$v" "$bestv"; then best="$l"; bestv="$v"; fi
+  done
+  [ -n "$best" ] && printf '%s\n' "$best"
+}
+
+# ---------------------------------------------------------------- install/remove
+# --- UI fpkg (sobre, à nous) ---------------------------------------------
+# couleurs seulement sur un terminal (NO_COLOR=1 ou pipe -> texte nu)
+UI_R=""; UI_B=""; UI_D=""; UI_G=""; UI_Y=""; UI_A=""; UI_X=""
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != dumb ]; then
+  UI_R=$(printf '\033[0m'); UI_B=$(printf '\033[1m'); UI_D=$(printf '\033[2m')
+  UI_G=$(printf '\033[38;5;78m'); UI_Y=$(printf '\033[38;5;221m')
+  UI_A=$(printf '\033[38;5;141m'); UI_X=$(printf '\033[38;5;203m')
+fi
+
+fmt_size() { # octets -> "714 ko" / "1,2 Mo"
+  awk -v b="${1:-0}" 'BEGIN{
+    if (b < 1024) { printf "%d o", b; exit }
+    if (b < 1024*1024) { printf "%.0f ko", b/1024; exit }
+    printf "%.1f Mo", b/1048576
+  }'
+}
+
+ui_rule() { printf '  %s                    %s\n' "" ""; }
+
+# make_plan : resout les dependances manquantes -> $PLANF (lignes d'index)
+make_plan() {
+  : > "$PLANF"
+  q="$*"
+  while [ -n "$q" ]; do
+    set -- $q
+    nm="$1"; shift
+    q="$*"
+    [ -n "$nm" ] || continue
+    l=$(find_pkg "$nm")
+    [ -n "$l" ] || die "fpkg: paquet inconnu « $nm »"
+    nm2=$(printf '%s' "$l" | cut -d'|' -f1)
+    grep -q "^$nm2|" "$PLANF" 2>/dev/null && continue
+    printf '%s\n' "$l" >> "$PLANF"
+    deps=$(printf '%s' "$l" | cut -d'|' -f3)
+    for d in $(printf '%s' "$deps" | tr ',' ' '); do
+      [ -n "$d" ] || continue
+      [ -f "$PKGDB/db/$d.json" ] && continue
+      q="$q $d"
+    done
+  done
+}
+
+cmd_install() {
+  yes_all=0
+  names=""
+  for a in "$@"; do
+    case "$a" in
+      -y|--yes|--oui) yes_all=1 ;;
+      -h|--help) say "usage: sudo fpkg install [-y] <nom|fichier.fpkg|url> ..." ; return 0 ;;
+      *) names="$names $a" ;;
+    esac
+  done
+  [ -n "$names" ] || die "usage: sudo fpkg install [-y] <nom|fichier.fpkg|url> ..."
+  need_root install
+
+  rest=""; todo=""
+  for arg in $names; do
+    case "$arg" in
+      http://*|https://*|*.fpkg|./*|/*) rest="$rest $arg" ;;
+      *) todo="$todo $arg" ;;
+    esac
+  done
+
+  if [ -n "$todo" ]; then
+    printf '\n  %sfpkg%s %s· %s%s\n' "$UI_A" "$UI_R" "$UI_D" "$*" "$UI_R"
+    PLANF="/tmp/fpkg-plan.$$"
+    make_plan $todo
+
+    upd=""; newl=""; tot=0; nupd=0; nnew=0; nskip=0
+    while IFS= read -r l; do
+      nm=$(printf '%s' "$l" | cut -d'|' -f1)
+      ver=$(printf '%s' "$l" | cut -d'|' -f2)
+      sz=$(printf '%s' "$l" | cut -d'|' -f7)
+      case "$sz" in ''|*[!0-9]*) sz=0 ;; esac
+      cur=""
+      [ -f "$PKGDB/db/$nm.json" ] && cur=$(sed -n 's/.*"version"[ :]*"\([^"]*\)".*/\1/p' "$PKGDB/db/$nm.json" | head -1)
+      if [ -n "$cur" ] && [ "$cur" = "$ver" ]; then
+        nskip=$((nskip + 1))
+        printf '  %s✓%s %-18s %s%s (%s) déjà à jour%s\n' "$UI_G" "$UI_R" "$nm" "$UI_D" "$ver" "$UI_R"
+        continue
+      fi
+      if [ -n "$cur" ]; then upd="$upd $nm"; nupd=$((nupd + 1))
+      else newl="$newl $nm"; nnew=$((nnew + 1)); fi
+      tot=$((tot + sz))
+    done < "$PLANF"
+
+    if [ "$nupd" = 0 ] && [ "$nnew" = 0 ]; then
+      printf '  %srien à installer%s · %s%d déjà à jour%s\n\n' "$UI_D" "$UI_R" "$UI_D" "$nskip" "$UI_R"
+      rm -f "$PLANF"; return 0
+    fi
+
+    printf '  %sindex%s à jour   %sdépendances%s résolues\n' "$UI_D" "$UI_R" "$UI_D" "$UI_R"
+    printf '\n'
+    if [ "$nnew" -gt 0 ]; then printf '  %sà installer%s\n' "$UI_G" "$UI_R"; fi
+    if [ "$nupd" -gt 0 ]; then printf '  %sà mettre à jour%s\n' "$UI_Y" "$UI_R"; fi
+    while IFS= read -r l; do
+      nm=$(printf '%s' "$l" | cut -d'|' -f1)
+      ver=$(printf '%s' "$l" | cut -d'|' -f2)
+      sz=$(printf '%s' "$l" | cut -d'|' -f7)
+      case "$sz" in ''|*[!0-9]*) sz=0 ;; esac
+      cur=""
+      [ -f "$PKGDB/db/$nm.json" ] && cur=$(sed -n 's/.*"version"[ :]*"\([^"]*\)".*/\1/p' "$PKGDB/db/$nm.json" | head -1)
+      [ -n "$cur" ] && [ "$cur" = "$ver" ] && continue
+      if [ -n "$cur" ]; then
+        printf '    %s↑%s %-18s %s%s → %s%s  %9s%s\n' "$UI_Y" "$UI_R" "$nm" "$UI_D" "$cur" "$ver" "$UI_R" "$(fmt_size "$sz")" "$UI_D"
+      else
+        printf '    %s+%s %-18s %s%-8s%s  %9s%s\n' "$UI_G" "$UI_R" "$nm" "$UI_B" "$ver" "$UI_R" "$(fmt_size "$sz")" "$UI_D"
+      fi
+      printf '%s' "$UI_R"
+    done < "$PLANF"
+    printf '  %s%s\n' "$UI_D" "$(printf '%.0s─' 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50)$UI_R"
+    printf '  %s%d paquet(s)%s · %s%s à télécharger%s\n' "$UI_B" "$((nupd + nnew))" "$UI_R" "$UI_B" "$(fmt_size "$tot")" "$UI_R"
+
+    if [ "$yes_all" != 1 ]; then
+      printf '  %sinstaller ? [o/N]%s ' "$UI_D" "$UI_R"
+      read -r ans || ans=n
+      case "$ans" in o|O|oui|Oui|y|Y) ;; *) printf '\n  %sannulé%s\n\n' "$UI_X" "$UI_R"; rm -f "$PLANF"; return 0 ;; esac
+    fi
+    printf '\n'
+
+    while IFS= read -r l; do
+      nm=$(printf '%s' "$l" | cut -d'|' -f1)
+      ver=$(printf '%s' "$l" | cut -d'|' -f2)
+      sha=$(printf '%s' "$l" | cut -d'|' -f4)
+      file=$(printf '%s' "$l" | cut -d'|' -f5)
+      cur=""
+      [ -f "$PKGDB/db/$nm.json" ] && cur=$(sed -n 's/.*"version"[ :]*"\([^"]*\)".*/\1/p' "$PKGDB/db/$nm.json" | head -1)
+      [ -n "$cur" ] && [ "$cur" = "$ver" ] && continue
+      url="$file"
+      case "$file" in http://*|https://*) ;; *)
+        base=""
+        for u in $(repo_urls); do base="$u"; done
+        url="$base/$file" ;;
+      esac
+      log="/tmp/fpkg-add.$$.log"
+      "$OSCTL" pkg add "$url" "$sha" > "$log" 2>&1 || { cat "$log"; rm -f "$log" "$PLANF"; die "échec de l'installation de $nm"; }
+      nf=$(sed -n 's/.*(\([0-9]*\) fichier(s)).*/\1/p' "$log" | head -1)
+      rm -f "$log"
+      printf '  %s✓%s %-18s %s%s%s  %s(%s fichier(s))%s\n' "$UI_G" "$UI_R" "$nm" "$UI_B" "$ver" "$UI_R" "$UI_D" "${nf:-?}" "$UI_R"
+    done < "$PLANF"
+    rm -f "$PLANF"
+    printf '\n  %s✔ %d paquet(s) installé(s)%s · %s%d mis à jour%s\n\n' "$UI_G" "$nnew" "$UI_R" "$UI_D" "$nupd" "$UI_R"
+  fi
+
+  # fichiers / URL directs
+  for arg in $rest; do
+    case "$arg" in
+      http://*|https://*) say "→ téléchargement $arg" ; "$OSCTL" pkg add "$arg" || die "échec: $arg" ;;
+      *)
+        [ -f "$arg" ] || die "fichier introuvable: $arg"
+        say "→ installation $(basename "$arg")"
+        "$OSCTL" pkg add "$arg" || die "échec: $arg" ;;
+    esac
+    [ -e /lib64/ld-linux-x86-64.so.2 ] || \
+      say "  indice : binaire Debian ? → « sudo fpkg compat » (glibc)"
+  done
+  return 0
+}
+
+cmd_remove() {
+  [ $# -gt 0 ] || die "usage: sudo fpkg remove <nom>"
+  need_root remove
+  printf '\n  %sfpkg%s %s· retirer %s%s\n' "$UI_A" "$UI_R" "$UI_D" "$*" "$UI_R"
+  for p in "$@"; do
+    log="/tmp/fpkg-rm.$$.log"
+    "$OSCTL" pkg remove "$p" > "$log" 2>&1 || { cat "$log"; rm -f "$log"; die "échec: $p"; }
+    rm -f "$log"
+    printf '  %s✗%s %-18s %sretiré%s\n' "$UI_X" "$UI_R" "$p" "$UI_D" "$UI_R"
+  done
+  printf '\n  %s✔ %d paquet(s) retiré(s)%s\n\n' "$UI_G" "$#" "$UI_R"
+}
+
+cmd_list() {
+  case "${1:-}" in
+    --available|--dispo)
+      if [ -z "$(index_lines)" ]; then say "(aucun index : sudo fpkg update)"; return 0; fi
+      for nm in $(index_names); do
+        l=$(find_pkg "$nm")
+        printf '%-24s %-8s %s\n' "$nm" "$(printf '%s' "$l" | cut -d'|' -f2)" "$(printf '%s' "$l" | cut -d'|' -f6)"
+      done ;;
+    *)
+      "$OSCTL" pkg list ;;
+  esac
+}
+
+cmd_search() {
+  [ $# -gt 0 ] || die "usage: fpkg search <mot>"
+  q="$1"; found=0
+  for nm in $(index_names); do
+    l=$(find_pkg "$nm")
+    [ -n "$l" ] || continue
+    desc=$(printf '%s' "$l" | cut -d'|' -f6)
+    ver=$(printf '%s' "$l" | cut -d'|' -f2)
+    case "$nm $desc" in
+      *"$q"*) printf '%-24s %-8s %s\n' "$nm" "$ver" "$desc"; found=1 ;;
+    esac
+  done
+  [ "$found" = 1 ] || say "Aucun paquet ne correspond à « $q »"
+}
+
+cmd_show() {
+  [ $# -gt 0 ] || die "usage: fpkg show <nom>"
+  l=$(find_pkg "$1")
+  [ -n "$l" ] || die "paquet inconnu: $1"
+  say "Paquet : $1"
+  say "Version : $(printf '%s' "$l" | cut -d'|' -f2)"
+  say "Deps    : $(printf '%s' "$l" | cut -d'|' -f3)"
+  say "Sha256  : $(printf '%s' "$l" | cut -d'|' -f4)"
+  say "Fichier : $(printf '%s' "$l" | cut -d'|' -f5)"
+  say "Descr.  : $(printf '%s' "$l" | cut -d'|' -f6)"
+  if [ -f "$PKGDB/db/$1.json" ]; then
+    say "État    : installé ($(sed -n 's/.*"version"[ :]*"\([^"]*\)".*/\1/p' "$PKGDB/db/$1.json"))"
+  else
+    say "État    : non installé"
+  fi
+}
+
+cmd_upgrade() {
+  need_root upgrade
+  [ -n "$(index_lines)" ] || die "aucun index : faites « sudo fpkg update »"
+  n=0
+  for f in "$PKGDB"/db/*.json; do
+    [ -f "$f" ] || continue
+    nm=$(basename "$f" .json)
+    cur=$(sed -n 's/.*"version"[ :]*"\([^"]*\)".*/\1/p' "$f" | head -1)
+    l=$(find_pkg "$nm")
+    [ -n "$l" ] || continue
+    new=$(printf '%s' "$l" | cut -d'|' -f2)
+    if ver_gt "$new" "$cur"; then
+      say "Mise à jour de $nm ($cur -> $new)"
+      cmd_install "$nm" && n=$((n + 1))
+    fi
+  done
+  [ "$n" = 0 ] && say "0 paquet mis à jour, 0 à installer, 0 à supprimer."
+  [ "$n" != 0 ] && say "$n paquet(s) mis à jour."
+}
+
+cmd_clean() {
+  need_root clean
+  rm -rf "$CACHE"/index-*.txt "$CACHE"/*.new 2>/dev/null
+  say "cache nettoyé ($CACHE)"
+}
+
+cmd_mkrepo() {
+  d="${1:-}"
+  [ -d "$d" ] || die "usage: fpkg mkrepo <dossier>"
+  idx="$d/index.txt"
+  : > "$idx.tmp"
+  for f in "$d"/*.fpkg; do
+    [ -f "$f" ] || continue
+    nm=$(tar -xzOf "$f" meta.json 2>/dev/null | sed -n 's/.*"name"[ :]*"\([^"]*\)".*/\1/p' | head -1)
+    ver=$(tar -xzOf "$f" meta.json 2>/dev/null | sed -n 's/.*"version"[ :]*"\([^"]*\)".*/\1/p' | head -1)
+    deps=$(tar -xzOf "$f" meta.json 2>/dev/null | sed -n 's/.*"deps"[ :]*\[\([^]]*\)\].*/\1/p' | tr -d '" ')
+    desc=$(tar -xzOf "$f" meta.json 2>/dev/null | sed -n 's/.*"description"[ :]*"\([^"]*\)".*/\1/p' | head -1)
+    sha=$(sha256sum "$f" | awk '{print $1}')
+    [ -n "$nm" ] && [ -n "$ver" ] || { say "  (ignoré : $f)"; continue; }
+    sz=$(wc -c < "$f" | tr -d ' ')
+    srcn=""
+    [ -f "$(dirname "$f")/$nm-$ver.src.tar.gz" ] && srcn="$nm-$ver.src.tar.gz"
+    printf '%s|%s|%s|%s|%s|%s|%s|%s\n' "$nm" "$ver" "$deps" "$sha" "$(basename "$f")" "$desc" "$sz" "$srcn" >> "$idx.tmp"
+  done
+  sort -t'|' -k1,1 "$idx.tmp" > "$idx"
+  rm -f "$idx.tmp"
+  sha256sum "$idx" | awk '{print $1}' > "$idx.sha256"
+  say "index écrit : $idx ($(grep -c '|' "$idx") paquet(s))"
+}
+
+
+# ---------------------------------------------------------------- convert .deb / Arch -> .fpkg
+# deb_field <fichier control> <Champ> -> valeur (1re ligne)
+deb_field() {
+  awk -v k="$2" '
+    index($0, k ":") == 1 { print substr($0, length(k) + 2); exit }
+  ' "$1" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//'
+}
+
+# nettoie une liste de dépendances (Debian ou Arch) -> "nom1,nom2,..."
+clean_deps() {
+  tr ',|' '\n\n' | while IFS= read -r d; do
+    d=$(printf '%s' "$d" | sed 's/([^)]*)//g; s/[<>=].*$//; s/[[:space:]]//g; s/:.*$//')
+    case "$d" in ''|'$'*|*[!a-z0-9._+-]*) continue ;; esac
+    printf '%s\n' "$d"
+  done | sort -u | tr '\n' ',' | sed 's/,$//'
+}
+
+cmd_convert() {
+  keepdeps=0
+  install=0
+  repo=""
+  out=""
+  files=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --keep-deps) keepdeps=1 ;;
+      --install|-i) install=1 ;;
+      --repo) shift; repo="${1:-}" ;;
+      -o) shift; out="${1:-}" ;;
+      -h|--help) die "usage: fpkg convert <fichier.deb|.pkg.tar.xz|.pkg.tar.zst> [-o sortie.fpkg] [--keep-deps] [--install] [--repo <dossier>]" ;;
+      *) files="$files $1" ;;
+    esac
+    shift
+  done
+  [ -n "$files" ] || die "usage: fpkg convert <fichier.deb|.pkg.tar.xz> [-o sortie.fpkg] [--keep-deps] [--install] [--repo <dossier>]"
+  [ "$install" = 1 ] && need_root convert
+  for src in $files; do
+    convert_one "$src" "$out" "$keepdeps"
+    # retrouve le .fpkg produit (out vide = nom par defaut a cote de la source)
+    produced="$out"
+    if [ -z "$produced" ]; then
+      base=$(basename "$src")
+      dir=$(dirname "$src")
+      # nom-version.fpkg : on relit le meta produit par convert_one via last_out
+      produced="$LAST_OUT"
+    fi
+    if [ -n "$repo" ] && [ -f "$produced" ]; then
+      mkdir -p "$repo" || die "dossier depot impossible: $repo"
+      cp "$produced" "$repo/" && rm -f "$produced"
+      [ -f "$produced.sha256" ] && cp "$produced.sha256" "$repo/" && rm -f "$produced.sha256"
+      cmd_mkrepo "$repo" >/dev/null
+      say "  depot : $(basename "$produced") -> $repo/"
+    fi
+    if [ "$install" = 1 ] && [ -f "$produced" ]; then
+      say "Installation de $(basename "$produced") ..."
+      "$OSCTL" pkg add "$produced" || die "installation impossible: $produced"
+    fi
+    out=""
+  done
+}
+
+convert_one() {
+  src="$1"; out="$2"; keepdeps="$3"
+  [ -f "$src" ] || die "fichier introuvable: $src"
+  t="/tmp/fpkg-conv.$$"
+  rm -rf "$t"; mkdir -p "$t/root" || die "impossible d'écrire dans /tmp"
+
+  name=""; ver=""; desc=""; deps=""
+  case "$src" in
+    *.deb)
+      dpkg-deb -x "$src" "$t/root" 2>/dev/null || die "extraction impossible (dpkg-deb): $src"
+      dpkg-deb -e "$src" "$t/ctrl" 2>/dev/null || die "control illisible: $src"
+      c="$t/ctrl/control"
+      name=$(deb_field "$c" Package)
+      ver=$(deb_field "$c" Version)
+      desc=$(deb_field "$c" Description)
+      raw="$(deb_field "$c" Depends),$(deb_field "$c" Pre-Depends)"
+      deps=$(printf '%s' "$raw" | clean_deps)
+      ;;
+    *.pkg.tar.xz|*.pkg.tar.gz|*.pkg.tar.bz2|*.pkg.tar.zst|*.pkg.tar.zst)
+      case "$src" in
+        *.xz) unxz -c "$src" 2>/dev/null | tar -xf - -C "$t/root" 2>/dev/null || die "extraction impossible: $src" ;;
+        *.gz) tar -xzf "$src" -C "$t/root" 2>/dev/null || die "extraction impossible: $src" ;;
+        *.zst) command -v zstd >/dev/null 2>&1 || die "zstd requis pour .pkg.tar.zst (dpkg: zstd -d fichier | tar -x)"
+               zstd -dc "$src" 2>/dev/null | tar -xf - -C "$t/root" 2>/dev/null || die "extraction impossible: $src" ;;
+      esac
+      p="$t/root/.PKGINFO"
+      [ -f "$p" ] || die ".PKGINFO absent: $src"
+      name=$(awk -F' = ' '/^pkgname = /{print $2; exit}' "$p")
+      ver=$(awk -F' = ' '/^pkgver = /{print $2; exit}' "$p")
+      desc=$(awk -F' = ' '/^pkgdesc = /{print $2; exit}' "$p")
+      deps=$(awk -F' = ' '/^depend = /{print $2}' "$p" | clean_deps)
+      rm -f "$t/root/.PKGINFO" "$t/root/.MTREE" "$t/root/.INSTALL" "$t/root/.BUILDINFO"
+      ;;
+    *) die "format non reconnu (attendu: .deb ou .pkg.tar.*): $src" ;;
+  esac
+
+  [ -n "$name" ] || die "nom du paquet introuvable dans $src"
+  [ -n "$ver" ] || die "version introuvable dans $src"
+  # normalise nom/version pour le format .fpkg
+  name=$(printf '%s' "$name" | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9._+-]/-/g')
+  ver=$(printf '%s' "$ver" | sed 's/[^a-zA-Z0-9._+-]/./g')
+  [ -n "$out" ] || out="$(dirname "$src")/$name-$ver.fpkg"
+  case "$out" in /*) ;; *) out="$(pwd)/$out" ;; esac
+
+  if [ "$keepdeps" != 1 ] && [ -n "$deps" ]; then
+    say "  dépendances d'origine non importées: $deps"
+    say "  (relancez avec --keep-deps pour les garder)"
+    deps=""
+  fi
+  say "Conversion de $(basename "$src") -> $(basename "$out")"
+  say "  paquet: $name $ver"
+  [ -n "$desc" ] && say "  desc  : $desc"
+  [ -n "$deps" ] && say "  deps  : $deps"
+  "$OSCTL" pkg pack "$t/root" "$name" "$ver" "$deps" "$out" || die "échec de création: $out"
+  LAST_OUT="$out"
+  # description + origine dans le meta.json (relit/reecrit le .fpkg)
+  if [ -n "$desc" ]; then
+    mkdir -p "$t/m"; ( cd "$t/m" && tar -xzf "$out" ) 2>/dev/null || true
+    if [ -f "$t/m/meta.json" ]; then
+      sed -i "s/}\$/,\"description\":\"$(printf '%s' "$desc" | tr -d '\"' | sed 's/[\\]/ /g')\"}/" "$t/m/meta.json" 2>/dev/null || true
+      ( cd "$t/m" && tar -czf "$out" meta.json files.tar.gz ) 2>/dev/null || true
+      sha256sum "$out" | awk '{print $1}' > "$out.sha256" 2>/dev/null || true
+    fi
+  fi
+  rm -rf "$t"
+  return 0
+}
+
+
+# ---------------------------------------------------------------- fpkg compat (glibc Debian)
+# Installe la couche de compatibilite : glibc Debian (libc6 + libgcc-s1) convertis
+# en .fpkg et installes dans /lib/x86_64-linux-gnu + /lib64/ld-linux-x86-64.so.2.
+# Apres ca, les paquets .deb convertis (fpkg convert) peuvent s'executer.
+COMPAT_LIBC6_URL="${FPKG_COMPAT_LIBC6:-https://deb.debian.org/debian/pool/main/g/glibc/libc6_2.36-9+deb12u14_amd64.deb}"
+COMPAT_LIBGCC_URL="${FPKG_COMPAT_LIBGCC:-https://deb.debian.org/debian/pool/main/g/gcc-12/libgcc-s1_12.2.0-14+deb12u1_amd64.deb}"
+
+cmd_compat() {
+  case "${1:-}" in
+    -h|--help)
+      say "usage: sudo fpkg compat [libc6.deb libgcc-s1.deb]"
+      say "  sans argument : telecharge les .deb Debian puis les convertit/installe"
+      say "  avec fichiers : utilise ces .deb locaux (hors ligne)"
+      say "  ou depose les .deb dans /data/compat/ (utilises automatiquement)"
+      return 0 ;;
+  esac
+  need_root compat
+  if [ -f "$PKGDB/db/libc6.json" ] || [ -f /etc/system/compat ] || [ -f /lib64/ld-linux-x86-64.so.2 ]; then
+    say "compat deja installee (glibc presente)"
+    [ -f /etc/system/compat ] && cat /etc/system/compat
+    return 0
+  fi
+
+  # sources des .deb : arguments > /data/compat/*.deb > telechargement
+  LIBC=""; LGCC=""
+  if [ $# -gt 0 ]; then
+    for f in "$@"; do
+      [ -f "$f" ] || die "fichier introuvable: $f"
+      case "$(basename "$f")" in
+        libc6_*) LIBC="$f" ;;
+        libgcc-s1_*) LGCC="$f" ;;
+        *) say "ignore (pas libc6/libgcc-s1) : $f" ;;
+      esac
+    done
+  elif [ -d /data/compat ]; then
+    for f in /data/compat/libc6_*.deb; do [ -f "$f" ] && LIBC="$f"; done
+    for f in /data/compat/libgcc-s1_*.deb; do [ -f "$f" ] && LGCC="$f"; done
+  fi
+  [ -n "$LIBC" ] || LIBC="__dl__$COMPAT_LIBC6_URL"
+  [ -n "$LGCC" ] || LGCC="__dl__$COMPAT_LIBGCC_URL"
+
+  CT="/tmp/fpkg-compat.$$"
+  rm -rf "$CT"; mkdir -p "$CT" || die "impossible d'ecrire dans /tmp"
+  i=0
+  for u in "$LIBC" "$LGCC"; do
+    i=$((i + 1))
+    case "$u" in
+      __dl__*)
+        url=${u#__dl__}
+        say "Telechargement $(basename "$url") ..."
+        wget -q -O "$CT/$i.deb" "$url" || die "telechargement impossible: $url"
+        deb="$CT/$i.deb" ;;
+      *)
+        say "Utilisation du fichier local : $u"
+        deb="$u" ;;
+    esac
+    say "Conversion $(basename "$deb") -> .fpkg"
+    convert_one "$deb" "$CT/$i.fpkg" 0 || die "conversion impossible: $deb"
+    say "Installation du paquet $(basename "$CT/$i.fpkg") ..."
+    "$OSCTL" pkg add "$CT/$i.fpkg" || die "installation impossible: $deb"
+  done
+  [ -e /lib64/ld-linux-x86-64.so.2 ] || say "AVERTISSEMENT: /lib64/ld-linux-x86-64.so.2 absent apres install"
+  mkdir -p /etc/system 2>/dev/null
+  printf 'glibc 2.36 (Debian bookworm) - couche compat fpkg\n' > /etc/system/compat 2>/dev/null || true
+  rm -rf "$CT"
+  say "compat glibc active : les .fpkg convertis depuis .deb peuvent s'executer"
+  return 0
+}
+
+
+# ---------------------------------------------------------------- fpkg deb (Debian en ligne)
+# Recupere un paquet directement dans les depots Debian (index Packages), le convertit
+# en .fpkg et l'installe. Resout les dependances (profondeur FPKG_DEB_DEPS, defaut 2).
+DEB_MIRROR="${FPKG_DEBIAN_MIRROR:-http://deb.debian.org/debian}"
+DEB_SUITE="${FPKG_DEBIAN_SUITE:-bookworm}"
+DEB_DEPTH="${FPKG_DEB_DEPS:-2}"
+
+deb_index_load() {
+  IDX="$CACHE/debian-$DEB_SUITE-Packages"
+  [ -s "$IDX" ] && return 0
+  mkdir -p "$CACHE" || die "cache inutilisable: $CACHE"
+  say "Lecture de l'index Debian ($DEB_SUITE) ..."
+  wget -q -O "$IDX.gz" "$DEB_MIRROR/dists/$DEB_SUITE/main/binary-amd64/Packages.gz" \
+    || die "index Debian injoignable ($DEB_MIRROR)"
+  gzip -dc "$IDX.gz" > "$IDX" 2>/dev/null || { rm -f "$IDX.gz"; die "index Debian illisible"; }
+  rm -f "$IDX.gz"
+}
+
+# deb_meta <nom> -> "version|filename|depends|description"  (vide si absent)
+deb_meta() {
+  awk -v n="$1" '
+    BEGIN { RS = ""; FS = "\n" }
+    {
+      pkg=""; ver=""; fn=""; dep=""; desc="";
+      for (i = 1; i <= NF; i++) {
+        if ($i ~ /^Package: /)      pkg  = substr($i, 10);
+        else if ($i ~ /^Version: /) ver  = substr($i, 10);
+        else if ($i ~ /^Filename: /) fn  = substr($i, 11);
+        else if ($i ~ /^Depends: /) dep  = substr($i, 10);
+        else if ($i ~ /^Description: /) desc = substr($i, 14);
+      }
+      if (pkg == n) { printf "%s|%s|%s|%s\n", ver, fn, dep, desc; exit }
+    }' "$IDX"
+}
+
+cmd_deb() {
+  [ $# -gt 0 ] || die "usage: sudo fpkg deb <paquet> [paquet...]   (depuis les depots Debian)"
+  need_root deb
+  deb_index_load
+  for name in "$@"; do deb_install "$name" 1; done
+}
+
+deb_install() { # <nom> <profondeur>
+  name="$1"; depth="${2:-1}"
+  if [ -f "$PKGDB/db/$name.json" ]; then
+    say "$name : déjà installé (fpkg)"
+    return 0
+  fi
+  m=$(deb_meta "$name")
+  [ -n "$m" ] || die "paquet Debian inconnu: $name (essayez « apt-cache search » ou vérifiez le nom)"
+  ver=$(printf '%s' "$m" | cut -d'|' -f1)
+  fn=$(printf '%s' "$m" | cut -d'|' -f2)
+  depraw=$(printf '%s' "$m" | cut -d'|' -f3)
+  desc=$(printf '%s' "$m" | cut -d'|' -f4-)
+  say "$name ($ver) — $desc"
+  # dependances (sauf celles fournies par compat)
+  if [ "$depth" -lt "$DEB_DEPTH" ] && [ -n "$depraw" ]; then
+    for d in $(printf '%s' "$depraw" | clean_deps | tr ',' ' '); do
+      case "$d" in libc6|libgcc-s1|debconf|dpkg|multiarch-support) continue ;; esac
+      [ -f "$PKGDB/db/$d.json" ] && continue
+      say "  dépendance : $d"
+      deb_install "$d" $((depth + 1)) || say "  (dépendance $d ignorée)"
+    done
+  fi
+  deb="$CACHE/deb-$name-$ver.deb"
+  [ -s "$deb" ] || wget -q -O "$deb" "$DEB_MIRROR/$fn" || die "téléchargement impossible: $DEB_MIRROR/$fn"
+  out="/tmp/fpkg-deb-$name-$ver.fpkg"
+  convert_one "$deb" "$out" 0 || die "conversion impossible: $name"
+  "$OSCTL" pkg add "$out" || die "installation impossible: $name"
+  rm -f "$out" "$out.sha256"
+  return 0
+}
+
+usage() {
+  cat <<EOF
+fpkg $VERSION — gestionnaire de paquets de FuraxOS (façon apt)
+
+Usage: sudo fpkg <commande> [options]
+
+  update                     met à jour la liste des paquets (dépôts)
+  upgrade [paquet]           met à jour les paquets installés
+  install [-y] <nom|fichier|url>
+                             installe un ou plusieurs paquets (interface façon apt)
+  remove <nom>               désinstalle un paquet
+  list [--available]         paquets installés (ou disponibles)
+  search <mot>               cherche un paquet
+  show <nom>                 détails d'un paquet
+  clean                      vide le cache des index
+  mkrepo <dossier>           fabrique index.txt pour un dépôt local
+  new <nom>                  crée une recette de paquet (recipe.sh + src/)
+  build <dossier>            construit <nom>-<version>.fpkg depuis recipe.sh
+  publish <paquet> <dépôt>   copie le paquet dans un dépôt et met l'index à jour
+  inspect <paquet.fpkg>      montre le contenu d'un paquet (revue avant publication)
+  src <nom>                  télécharge la source d'un paquet (comme apt-get source)
+  deb <nom> [nom...]         installe un paquet directement depuis les dépôts Debian
+  compat [libc6.deb ...]     installe la couche glibc (pour les .deb convertis)
+                             sans arg : telecharge ; avec .deb : utilise les fichiers locaux
+  convert <fichier.deb|.pkg.tar.xz|.zst> [-o sortie.fpkg] [--keep-deps] [--install] [--repo <dir>]
+                             convertit un paquet Debian / Arch Linux en .fpkg
+                             --install : installe aussitot  --repo : range dans un depot local
+
+Dépôts dans $SOURCES :  deb <url-base>
+EOF
+}
+
+case "${1:-}" in
+  update)   shift; cmd_update "$@" ;;
+  upgrade)  shift; cmd_upgrade "$@" ;;
+  install|add) shift; cmd_install "$@" ;;
+  remove|rm|purge|del) shift; cmd_remove "$@" ;;
+  list|ls)  shift; cmd_list "$@" ;;
+  search|find) shift; cmd_search "$@" ;;
+  show|info) shift; cmd_show "$@" ;;
+  clean)    shift; cmd_clean "$@" ;;
+  mkrepo)   shift; cmd_mkrepo "$@" ;;
+  convert|conv|deb2fpkg) shift; cmd_convert "$@" ;;
+  compat)   shift; cmd_compat "$@" ;;
+  new)      shift; cmd_new "$@" ;;
+  build)    shift; cmd_build "$@" ;;
+  publish)  shift; cmd_publish "$@" ;;
+  inspect|show-pkg|ls-pkg) shift; cmd_inspect "$@" ;;
+  src|source) shift; cmd_src "$@" ;;
+  deb|deb-install) shift; cmd_deb "$@" ;;
+  version|--version|-V) say "fpkg $VERSION" ;;
+  ""|-h|--help|help) usage ;;
+  *) die "commande inconnue: $1 (essayez « fpkg help »)" ;;
+esac

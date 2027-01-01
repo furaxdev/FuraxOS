@@ -1,0 +1,30 @@
+# FuraxOS — profil shell (busybox ash)
+# prompt coloré discret + raccourcis d'usage courant ; pas de bannière.
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+[ -n "${TERM:-}" ] || TERM=linux
+export TERM
+
+_fx_a=$(printf '\033[38;5;141m')
+_fx_b=$(printf '\033[1m')
+_fx_d=$(printf '\033[2m')
+_fx_g=$(printf '\033[38;5;78m')
+_fx_r=$(printf '\033[0m')
+
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != dumb ]; then
+  PS1="${_fx_a}${_fx_b}\u@\h${_fx_r}${_fx_d}:${_fx_r}${_fx_g}\w${_fx_r}${_fx_b}\$${_fx_r} "
+else
+  PS1='\u@\h:\w\$ '
+fi
+unset _fx_a _fx_b _fx_d _fx_g _fx_r
+
+alias ll='ls -lh'
+alias la='ls -la'
+alias l='ls'
+alias ..='cd ..'
+
+# une ligne d'état factuelle au login (rien si non interactif)
+if [ -t 1 ] && [ -z "${MOTD_SHOWN:-}" ] && [ -x /usr/bin/motd ]; then
+  MOTD_SHOWN=1
+  export MOTD_SHOWN
+  /usr/bin/motd
+fi

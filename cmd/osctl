@@ -1,0 +1,1015 @@
+#!/bin/sh
+# FuraxOS — CLI (POSIX sh)
+# Un seul script : simple, lisible, contrôlable.
+
+ver_of() { # $1 = fichier os-release -> version
+  [ -f "$1" ] || return 1
+  sed -n 's/^VERSION=//p' "$1" 2>/dev/null | tr -d '"' | head -1
+}
+set -u
+
+VERSION="0.6"
+ART="  ███████╗██╗   ██╗██████╗  █████╗ ██╗   ██╗ ██████╗ ███████╗
+  ██╔════╝██║   ██║██╔══██╗██╔══██╗╚██╗ ██╔╝██╔═══██╗██╔════╝
+  █████╗  ██║   ██║██████╔╝███████║ ╚████╔╝ ██║   ██║███████╗
+  ██╔══╝  ██║   ██║██╔══██╗██╔══██║  ╚██╔╝  ██║   ██║╚════██║
+  ██║     ╚██████╔╝██║  ██║██║  ██║   ██║   ╚██████╔╝███████║
+  ╚═╝      ╚═════╝ ╚═╝  ╚═╝╚═╝  ╚═╝   ╚═╝    ╚═════╝ ╚══════╝"
+# durcissement par défaut (appliqué par `osctl apply`, vérifié par `osctl doctor`)
+SYSCTL_HARDEN="kernel.dmesg_restrict:1 kernel.kptr_restrict:2 net.ipv4.tcp_syncookies:1 net.ipv4.conf.all.rp_filter:1 vm.mmap_min_addr:65536"
+CONF="${OSCTL_CONF:-/etc/system.yaml}"
+STATE="${OSCTL_STATE:-/osctl/state.json}"
+SLOTS="${OSCTL_SLOTS:-/slots}"
+SYSTEM="${OSCTL_SYSTEM:-/system}"
+
+die() { printf 'osctl: %s\n' "$*" >&2; exit 1; }
+say() { printf 'osctl: %s\n' "$*"; }
+
+# --- état A/B -------------------------------------------------------------
+# state.json : {"slot":"A","tries":0,"last_ok":"A","version":"0.7"}
+state_field() {
+  [ -f "$STATE" ] || return 0
+  tr -d '\n' < "$STATE" | sed -n "s/.*\"$1\"[[:space:]]*:[[:space:]]*\"\{0,1\}\([^,\"}]*\)\"\{0,1\}.*/\1/p"
+}
+
+state_set() { # $1 slot, $2 tries, $3 last_ok, $4 version
+  mkdir -p "$(dirname "$STATE")" 2>/dev/null
+  printf '{"slot":"%s","tries":%s,"last_ok":"%s","version":"%s"}\n' \
+    "$1" "$2" "$3" "$4" > "$STATE.tmp" 2>/dev/null || die "état non inscriptible: $STATE"
+  mv "$STATE.tmp" "$STATE"
+  sync
+}
+
+active_slot() {
+  s=$(readlink "$SYSTEM" 2>/dev/null)
+  [ -n "$s" ] || { state_field slot; return; }
+  printf '%s' "${s##*/}"
+}
+
+cmd_version() { printf 'osctl %s\n' "$VERSION"; }
+
+cmd_status() {
+  json=0
+  [ "${1:-}" = "--json" ] && json=1
+
+  host=$(cat /proc/sys/kernel/hostname 2>/dev/null || echo "?")
+  up=$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)
+  mem_tot=$(awk '/MemTotal/{print $2}' /proc/meminfo 2>/dev/null || echo 0)
+  mem_av=$(awk '/MemAvailable/{print $2}' /proc/meminfo 2>/dev/null || echo 0)
+  load=$(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null || echo "?")
+  disk=$(df -Pm / 2>/dev/null | awk 'NR==2{print $4}')
+  slot=$(active_slot); [ -n "$slot" ] || slot="?"
+  rel=$(ver_of /etc/os-release 2>/dev/null || echo "?")
+  tries=$(state_field tries); [ -n "$tries" ] || tries=0
+
+  if [ "$json" = 1 ]; then
+    printf '{"version":"%s","release":"%s","host":"%s","uptime_s":%s,"mem_total_kb":%s,"mem_avail_kb":%s,"load":"%s","disk_free_mb":%s,"slot":"%s","last_ok":"%s","tries":%s}\n' \
+      "$VERSION" "$rel" "$host" "$up" "$mem_tot" "$mem_av" "$load" "${disk:-0}" "$slot" \
+      "$(state_field last_ok)" "$tries"
+    return 0
+  fi
+
+  printf 'FuraxOS %s (image %s)\n' "$VERSION" "$rel"
+  printf '  hôte      : %s\n' "$host"
+  printf '  uptime    : %s s\n' "$up"
+  printf '  RAM       : %s Mo libres / %s Mo\n' "$((mem_av/1024))" "$((mem_tot/1024))"
+  printf '  charge    : %s\n' "$load"
+  printf '  disque    : %s Mo libres\n' "${disk:-?}"
+  printf '  slot      : %s (essais %s, dernier OK: %s)\n' "$slot" "$(state_field tries)" "$(state_field last_ok)"
+  printf '  config    : %s\n' "$CONF"
+}
+
+cmd_slot() {
+  case "${1:-}" in
+    --short) active_slot; printf '\n' ;;
+    --tries) state_field tries; printf '\n' ;;
+    --json)  cat "$STATE" 2>/dev/null || die "état absent: $STATE" ;;
+    *)
+      printf 'slot actif : %s\n' "$(active_slot)"
+      printf 'dernier OK : %s\n' "$(state_field last_ok)"
+      printf 'essais     : %s\n' "$(state_field tries)"
+      printf 'version    : %s\n' "$(state_field version)"
+      printf 'état       : %s\n' "$STATE"
+      for s in A B; do
+        v=$(ver_of "$SLOTS/$s/etc/os-release" 2>/dev/null || echo "-")
+        printf '  /slots/%s  %s\n' "$s" "$v"
+      done
+    ;;
+  esac
+}
+
+cmd_boot_ok() {
+  s=$(active_slot); [ -n "$s" ] || die "slot actif inconnu"
+  state_set "$s" 0 "$s" "$(ver_of /etc/os-release 2>/dev/null)"
+  say "slot $s confirmé bon (essais remis à 0)"
+}
+
+cmd_rollback() {
+  cur=$(active_slot); [ -n "$cur" ] || die "slot actif inconnu"
+  [ "$cur" = A ] && other=B || other=A
+  [ -x "$SLOTS/$other/sbin/init" ] || die "slot $other absent ou incomplet"
+  state_set "$other" 0 "$other" "$(ver_of "$SLOTS/$other/etc/os-release" 2>/dev/null)"
+  say "retour au slot $other ($(ver_of "$SLOTS/$other/etc/os-release" 2>/dev/null))"
+  [ "${1:-}" = "--reboot" ] && { sync; reboot -f; }
+  return 0
+}
+
+cmd_update() {
+  f="${1:-}"; [ -n "$f" ] || die "usage: osctl update <image.tar.gz> [sha256] [--reboot]"
+  [ -f "$f" ] || die "image introuvable: $f"
+  want="${2:-}"; [ "$want" = --reboot ] && want=""
+  [ -n "$want" ] || { [ -f "$f.sha256" ] && want=$(awk '{print $1}' "$f.sha256"); }
+  got=$(sha256sum "$f" | awk '{print $1}')
+  if [ -n "$want" ] && [ "$want" != "$got" ]; then
+    die "sha256 invalide (attendu $want, obtenu $got)"
+  fi
+  cur=$(active_slot); [ -n "$cur" ] || cur=A
+  [ "$cur" = A ] && next=B || next=A
+  tgt="$SLOTS/$next"
+  rm -rf "$tgt.new"; mkdir -p "$tgt.new" || die "impossible d'écrire dans $SLOTS"
+  tar -xzf "$f" -C "$tgt.new" 2>/dev/null || die "extraction impossible: $f"
+  [ -x "$tgt.new/sbin/init" ] || die "image invalide (pas de /sbin/init)"
+  ver=$(ver_of "$tgt.new/etc/os-release" 2>/dev/null || echo inconnue)
+  rm -rf "$tgt.old"; [ -d "$tgt" ] && mv "$tgt" "$tgt.old"
+  mv "$tgt.new" "$tgt" && rm -rf "$tgt.old"
+  state_set "$next" 1 "$(state_field last_ok)" "$ver"
+  say "slot $next armé ($ver) — actif: $cur — essai 1/${OSCTL_MAX_TRIES:-2}"
+  [ "${2:-}" = --reboot ] || [ "${3:-}" = --reboot ] && { sync; reboot -f; }
+  return 0
+}
+
+cmd_config() {
+  [ -f "$CONF" ] || die "config introuvable: $CONF"
+  if command -v python3 >/dev/null 2>&1; then
+    python3 - "$CONF" <<'PY'
+import sys
+try:
+    import yaml
+except Exception:
+    print("osctl: pyyaml absent (config non validée)")
+    sys.exit(0)
+d = yaml.safe_load(open(sys.argv[1], encoding="utf-8")) or {}
+ok = ["hostname", "users", "firewall", "services", "backups", "updates"]
+unknown = [k for k in d if k not in ok]
+for k in ("hostname", "users", "firewall"):
+    if k not in d:
+        print("osctl: clé manquante ->", k)
+if unknown:
+    print("osctl: clés inconnues ->", ", ".join(unknown))
+print("config OK :", len(d.get("users", [])), "utilisateur(s),",
+      len(d.get("services", [])), "service(s),",
+      len((d.get("firewall") or {}).get("ports", [])), "port(s) ouverts")
+PY
+  else
+    # busybox : validation légère sans python (clés attendues présentes ?)
+    missing=""
+    for k in hostname users firewall; do
+      grep -q "^$k:" "$CONF" || missing="$missing $k"
+    done
+    [ -n "$missing" ] && die "clés manquantes:$missing"
+    say "config OK : $CONF"
+  fi
+}
+
+# --- osctl doctor (v0.11) : diagnostic local, sans dépendance ---------------
+DOCF=""
+DOC_FAIL=0
+DOC_WARN=0
+
+doc_esc() { printf '%s' "$1" | tr -d '"\\' | tr '\n\t' '  '; }
+
+doc() { # $1 statut (ok|warn|fail), $2 nom, $3 detail
+  case "$1" in fail) DOC_FAIL=$((DOC_FAIL + 1)) ;; warn) DOC_WARN=$((DOC_WARN + 1)) ;; esac
+  printf '%s\t%s\t%s\n' "$1" "$2" "$3" >> "$DOCF"
+}
+
+cmd_doctor() {
+  json=0
+  [ "${1:-}" = "--json" ] && json=1
+  DOCF=/tmp/osctl-doctor.$$
+  : > "$DOCF" 2>/dev/null || die "impossible d'écrire dans /tmp"
+  DOC_FAIL=0; DOC_WARN=0
+
+  # 1. noyau + image
+  kr=$(uname -r 2>/dev/null || echo '?')
+  rel=$(ver_of /etc/os-release 2>/dev/null || echo '?')
+  doc ok noyau "Linux $kr, image $rel"
+
+  # 2. horloge (RTC faux au 1er boot -> TLS/apt cassés)
+  now=$(date +%s 2>/dev/null || echo 0)
+  case "$now" in ''|*[!0-9]*) now=0 ;; esac
+  if [ "$now" -lt 1600000000 ]; then
+    doc warn horloge "date invalide ($(date -u 2>/dev/null))"
+  else
+    doc ok horloge "$(date -u '+%Y-%m-%d %H:%M UTC' 2>/dev/null)"
+  fi
+
+  # 3. mémoire (seuil : 10 % disponible)
+  mt=$(awk '/^MemTotal:/{print $2}' /proc/meminfo 2>/dev/null || echo 0)
+  ma=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo 2>/dev/null || echo 0)
+  case "$mt" in ''|*[!0-9]*) mt=0 ;; esac
+  case "$ma" in ''|*[!0-9]*) ma=0 ;; esac
+  if [ "$mt" -gt 0 ] && [ $((ma * 100 / mt)) -lt 10 ]; then
+    doc warn memoire "$((ma / 1024)) Mo libres / $((mt / 1024)) Mo (< 10 %)"
+  else
+    doc ok memoire "$((ma / 1024)) Mo libres / $((mt / 1024)) Mo"
+  fi
+
+  # 4. disque (seuil : 50 Mo libres)
+  dpath=/
+  [ -d /data ] && dpath=/data
+  dfree=$(df -Pm "$dpath" 2>/dev/null | awk 'NR==2{print $4}')
+  case "$dfree" in ''|*[!0-9]*) dfree="" ;; esac
+  if [ -z "$dfree" ]; then
+    doc warn disque "espace libre inconnu sur $dpath"
+  elif [ "$dfree" -lt 50 ]; then
+    doc fail disque "$dfree Mo libres sur $dpath (< 50 Mo)"
+  else
+    doc ok disque "$dfree Mo libres sur $dpath"
+  fi
+
+  # 5. config déclarative
+  if [ ! -f "$CONF" ]; then
+    doc warn config "absente: $CONF (valeurs par défaut)"
+  else
+    miss=""
+    for k in hostname users firewall; do
+      grep -q "^$k:" "$CONF" 2>/dev/null || miss="$miss $k"
+    done
+    if [ -n "$miss" ]; then doc warn config "clés manquantes:$miss"; else doc ok config "$CONF"; fi
+  fi
+
+  # 6. pare-feu nftables
+  nftb=""
+  command -v nft >/dev/null 2>&1 && nftb=$(command -v nft)
+  [ -n "$nftb" ] || { [ -x /sbin/nft ] && nftb=/sbin/nft; }
+  if [ -z "$nftb" ]; then
+    doc warn pare-feu "nft absent (aucun filtrage)"
+  elif "$nftb" list table inet osctl >/dev/null 2>&1; then
+    doc ok pare-feu "table inet osctl chargée (policy drop)"
+  else
+    doc fail pare-feu "table inet osctl absente (lancer osctl apply)"
+  fi
+
+  # 7. ssh (dropbear, root interdit)
+  dpid=""
+  for pp in /var/run/dropbear.pid /run/dropbear.pid; do
+    [ -f "$pp" ] && { dpid=$(cat "$pp" 2>/dev/null); break; }
+  done
+  if [ ! -x /sbin/dropbear ] && ! command -v dropbear >/dev/null 2>&1; then
+    doc warn ssh "dropbear absent"
+  elif [ -z "$dpid" ] || [ ! -d "/proc/$dpid" ]; then
+    doc fail ssh "dropbear non démarré"
+  elif tr '\0' '\n' < "/proc/$dpid/cmdline" 2>/dev/null | grep -qx -- '-w'; then
+    doc ok ssh "dropbear pid $dpid (-w, root interdit, clés uniquement)"
+  else
+    doc warn ssh "dropbear pid $dpid sans -w (root SSH autorisé)"
+  fi
+
+  # 8. sysctls durcis
+  tot=0; bad=0
+  for kv in $SYSCTL_HARDEN; do
+    k=${kv%%:*}; v=${kv##*:}
+    p=$(sysctl_path "$k")
+    [ -r "$p" ] || continue
+    tot=$((tot + 1))
+    [ "$(cat "$p" 2>/dev/null)" = "$v" ] || bad=$((bad + 1))
+  done
+  if [ "$bad" -eq 0 ]; then
+    doc ok sysctl "$tot/$tot durcis"
+  else
+    doc warn sysctl "$bad/$tot non appliqués (osctl apply)"
+  fi
+
+  # 9. slot A/B
+  slot=$(active_slot); [ -n "$slot" ] || slot="?"
+  tries=$(state_field tries); case "$tries" in ''|*[!0-9]*) tries=0 ;; esac
+  if [ "$slot" = "?" ]; then
+    doc warn slot "slot actif inconnu"
+  elif [ "$tries" -gt 0 ]; then
+    doc warn slot "slot $slot en essai ($tries) — osctl boot-ok à faire"
+  else
+    doc ok slot "slot $slot confirmé (essais 0)"
+  fi
+
+  nok=$(( $(wc -l < "$DOCF") - DOC_FAIL - DOC_WARN ))
+  TAB=$(printf '\t')
+  if [ "$json" = 1 ]; then
+    printf '{"version":"%s","ok":%s,"ok_count":%s,"warn":%s,"fail":%s,"checks":[' \
+      "$VERSION" "$([ "$DOC_FAIL" -eq 0 ] && printf true || printf false)" "$nok" "$DOC_WARN" "$DOC_FAIL"
+    first=1
+    while IFS="$TAB" read -r st nm det; do
+      [ "$first" = 1 ] || printf ','
+      first=0
+      printf '{"check":"%s","status":"%s","detail":"%s"}' "$nm" "$st" "$(doc_esc "$det")"
+    done < "$DOCF"
+    printf ']}\n'
+  else
+    printf 'osctl doctor %s — %s\n' "$VERSION" "$rel"
+    while IFS="$TAB" read -r st nm det; do
+      printf '  [%-4s] %-8s %s\n' "$st" "$nm" "$det"
+    done < "$DOCF"
+    printf 'verdict: %s ok, %s warn, %s fail\n' "$nok" "$DOC_WARN" "$DOC_FAIL"
+  fi
+  rm -f "$DOCF" 2>/dev/null
+  [ "$DOC_FAIL" -eq 0 ] || return 1
+  return 0
+}
+
+# --- osctl pkg (v0.12) : paquets .fpkg = tar.gz { meta.json, files.tar.gz } --
+# meta.json (1 ligne) : name, version, arch, size, sha256 (= sha256 de
+# files.tar.gz, donc la charge utile), deps[], files[]. Le sha256 du fichier
+# .fpkg lui-meme est verifie via <paquet>.sha256 (ou 2e argument) et archive
+# dans la base : pas d'apt, pas de dpkg, tout est en shell busybox.
+PKGDB="${FPKG_DB:-/var/lib/fpkg}"
+
+pkg_json_str() { # $1 fichier JSON (1 ligne), $2 clé -> valeur chaîne
+  [ -f "$1" ] || return 0
+  tr -d '\n' < "$1" | sed -n "s/.*\"$2\"[[:space:]]*:[[:space:]]*\"\([^,\"}]*\)\".*/\1/p"
+}
+pkg_json_num() { # $1 fichier, $2 clé -> valeur numérique
+  [ -f "$1" ] || return 0
+  tr -d '\n' < "$1" | sed -n "s/.*\"$2\"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p"
+}
+pkg_json_arr() { # $1 fichier, $2 clé -> une valeur par ligne
+  [ -f "$1" ] || return 0
+  tr -d '\n' < "$1" | sed -n "s/.*\"$2\"[[:space:]]*:[[:space:]]*\[\([^]]*\)\].*/\1/p" \
+    | tr -d '"' | tr ',' '\n' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep -v '^$' || true
+}
+
+pkg_reindex() { # regénère $PKGDB/db.json depuis $PKGDB/db/*.json
+  mkdir -p "$PKGDB/db" 2>/dev/null || return 0
+  t="$PKGDB/db.json.tmp"
+  {
+    printf '{"packages":['
+    first=1
+    for f in $(ls "$PKGDB/db" 2>/dev/null | sort); do
+      case "$f" in *.json) ;; *) continue ;; esac
+      rec=$(tr -d '\n' < "$PKGDB/db/$f" 2>/dev/null)
+      [ -n "$rec" ] || continue
+      [ "$first" = 1 ] || printf ','
+      printf '%s' "$rec"
+      first=0
+    done
+    printf ']}\n'
+  } > "$t" && mv "$t" "$PKGDB/db.json"
+  return 0
+}
+
+pkg_pack() { # <dossier> <nom> <version> [dep1,dep2] [sortie.fpkg]
+  dir="${1:-}"; name="${2:-}"; ver="${3:-}"; deps="${4:-}"; out="${5:-}"
+  [ -n "$dir" ] && [ -n "$name" ] && [ -n "$ver" ] || \
+    die "usage: osctl pkg pack <dossier> <nom> <version> [deps] [sortie.fpkg]"
+  [ -d "$dir" ] || die "dossier introuvable: $dir"
+  case "$name" in ''|*[!a-z0-9._+-]*) die "nom de paquet invalide: $name" ;; esac
+  case "$ver" in *[!a-zA-Z0-9._+-]*) die "version invalide: $ver" ;; esac
+  [ -n "$out" ] || out="/tmp/$name-$ver.fpkg"
+  st="/tmp/osctl-pack.$$"
+  rm -rf "$st"; mkdir -p "$st/files" || die "impossible d'écrire dans /tmp"
+  cp -a "$dir/." "$st/files/" || die "copie impossible: $dir"
+  ( cd "$st/files" && find . -type f | sed 's|^\./||' | sort ) > "$st/flist" || die "find impossible"
+  nf=$(wc -l < "$st/flist" | tr -d ' ')
+  [ "$nf" -gt 0 ] || die "dossier vide: $dir"
+  sz=0; files_json=""
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    s=$(wc -c < "$st/files/$f" 2>/dev/null || echo 0)
+    case "$s" in ''|*[!0-9]*) s=0 ;; esac
+    sz=$((sz + s))
+    files_json="$files_json${files_json:+,}\"$f\""
+  done < "$st/flist"
+  deps_json=""
+  if [ -n "$deps" ]; then
+    oifs="$IFS"; IFS=','
+    for d in $deps; do
+      case "$d" in ''|*[!a-z0-9._+-]*) IFS="$oifs"; die "dépendance invalide: $d" ;; esac
+      deps_json="$deps_json${deps_json:+,}\"$d\""
+    done
+    IFS="$oifs"
+  fi
+  ( cd "$st" && tar -czf files.tar.gz files ) || die "tar impossible"
+  psha=$(sha256sum "$st/files.tar.gz" | awk '{print $1}')
+  printf '{"name":"%s","version":"%s","arch":"%s","size":%s,"sha256":"%s","deps":[%s],"files":[%s]}\n' \
+    "$name" "$ver" "$(uname -m 2>/dev/null || echo x86_64)" "$sz" "$psha" "$deps_json" "$files_json" \
+    > "$st/meta.json" || die "écriture meta.json impossible"
+  ( cd "$st" && tar -czf "$out.tmp" meta.json files.tar.gz ) || die "création du paquet impossible"
+  mv "$out.tmp" "$out" || die "écriture impossible: $out"
+  sha256sum "$out" | awk '{print $1}' > "$out.sha256" 2>/dev/null || true
+  rm -rf "$st"
+  say "paquet $name $ver créé: $out ($nf fichier(s), $sz o)"
+  return 0
+}
+
+pkg_add() { # <fichier|url> [sha256]
+  src="${1:-}"; want="${2:-}"
+  [ -n "$src" ] || die "usage: osctl pkg add <fichier|url> [sha256]"
+  [ -w / ] || die "pkg add doit tourner en root"
+  case "$src" in
+    http://*|https://*)
+      t="/tmp/osctl-dl.$$.fpkg"
+      wget -q -O "$t" "$src" || die "téléchargement impossible: $src"
+      src="$t" ;;
+  esac
+  [ -f "$src" ] || die "paquet introuvable: $src"
+  [ -n "$want" ] || { [ -f "$src.sha256" ] && want=$(awk '{print $1}' "$src.sha256"); }
+  got=$(sha256sum "$src" | awk '{print $1}')
+  [ -n "$want" ] && [ "$want" != "$got" ] && \
+    die "sha256 du paquet invalide (attendu $want, obtenu $got)"
+  st="/tmp/osctl-pkg.$$"
+  rm -rf "$st"; mkdir -p "$st" || die "impossible d'écrire dans /tmp"
+  tar -xzf "$src" -C "$st" 2>/dev/null || die "archive illisible: $src"
+  m="$st/meta.json"
+  [ -f "$m" ] || die "paquet invalide (meta.json absent)"
+  nm=$(pkg_json_str "$m" name); ver=$(pkg_json_str "$m" version); psha=$(pkg_json_str "$m" sha256)
+  case "$nm" in ''|*[!a-z0-9._+-]*) die "meta.json: nom de paquet invalide" ;; esac
+  [ -n "$ver" ] || die "meta.json: version absente"
+  if [ -f "$st/files.tar.gz" ]; then
+    g=$(sha256sum "$st/files.tar.gz" | awk '{print $1}')
+    [ -n "$psha" ] && [ "$psha" != "$g" ] && die "charge utile corrompue ($g != $psha)"
+    tar -xzf "$st/files.tar.gz" -C "$st" 2>/dev/null || die "charge utile illisible"
+  fi
+  [ -d "$st/files" ] || die "paquet invalide (files absent)"
+  for d in $(pkg_json_arr "$m" deps); do
+    [ -f "$PKGDB/db/$d.json" ] || die "dépendance manquante: $d (osctl pkg add <paquet>)"
+  done
+  cur=$(pkg_json_str "$PKGDB/db/$nm.json" version)
+  if [ "$cur" = "$ver" ]; then
+    say "paquet $nm $ver déjà installé (rien à faire)"
+    rm -rf "$st"; return 0
+  fi
+  if [ -n "$cur" ]; then
+    say "mise à jour de $nm ($cur -> $ver)"
+    pkg_remove "$nm" --force >/dev/null 2>&1 || true
+  fi
+  # tar et pas cp -a : sur le disque, /usr /etc /bin /sbin sont des liens vers
+  # /system (slot actif) et busybox cp -a refuse de traverser un lien.
+  ( cd "$st/files" && tar -cf "$st/payload.tar" . ) || die "lecture de la charge utile impossible"
+  tar -xf "$st/payload.tar" -C / || die "installation impossible (droits ?)"
+  mkdir -p "$PKGDB/db" || die "base illisible: $PKGDB/db"
+  tr -d '\n' < "$m" | sed "s/}\$/,\"archive_sha256\":\"$got\",\"source\":\"$(basename "$src")\"}/" \
+    > "$PKGDB/db/$nm.json" || die "écriture de la base impossible"
+  pkg_reindex
+  nf=$(pkg_json_arr "$PKGDB/db/$nm.json" files | wc -l | tr -d ' ')
+  say "paquet $nm $ver installé ($nf fichier(s))"
+  sync
+  rm -rf "$st"
+  return 0
+}
+
+pkg_remove() { # <nom> [--force]
+  nm="${1:-}"; force="${2:-}"
+  [ -n "$nm" ] || die "usage: osctl pkg remove <nom> [--force]"
+  [ -w / ] || die "pkg remove doit tourner en root"
+  r="$PKGDB/db/$nm.json"
+  [ -f "$r" ] || die "paquet non installé: $nm"
+  users=""
+  for f in $(ls "$PKGDB/db" 2>/dev/null | sort); do
+    case "$f" in *.json) ;; *) continue ;; esac
+    [ "$f" = "$nm.json" ] && continue
+    for d in $(pkg_json_arr "$PKGDB/db/$f" deps); do
+      [ "$d" = "$nm" ] && users="$users ${f%.json}"
+    done
+  done
+  if [ -n "$users" ] && [ "$force" != "--force" ]; then
+    die "dépendances inverses:$users utilise(nt) $nm (--force pour passer outre)"
+  fi
+  n=0
+  for fp in $(pkg_json_arr "$r" files); do
+    case "$fp" in /*|*..*) continue ;; esac
+    if [ -f "/$fp" ]; then rm -f "/$fp"; n=$((n + 1)); fi
+    d=$(dirname "/$fp")
+    while [ "$d" != "/" ] && [ "$d" != "/usr" ] && [ "$d" != "/bin" ] && [ "$d" != "/sbin" ] && [ "$d" != "/etc" ]; do
+      rmdir "$d" 2>/dev/null || break
+      d=$(dirname "$d")
+    done
+  done
+  rm -f "$r"
+  pkg_reindex
+  say "paquet $nm désinstallé ($n fichier(s) supprimé(s))"
+  sync
+  return 0
+}
+
+pkg_list() {
+  if [ "${1:-}" = "--json" ]; then
+    if [ -f "$PKGDB/db.json" ]; then cat "$PKGDB/db.json"; else printf '{"packages":[]}\n'; fi
+    return 0
+  fi
+  n=0
+  printf '%-16s %-10s %-8s %s\n' NOM VERSION TAILLE FICHIERS
+  for f in $(ls "$PKGDB/db" 2>/dev/null | sort); do
+    case "$f" in *.json) ;; *) continue ;; esac
+    r="$PKGDB/db/$f"
+    nm=$(pkg_json_str "$r" name); ver=$(pkg_json_str "$r" version)
+    sz=$(pkg_json_num "$r" size); nf=$(pkg_json_arr "$r" files | wc -l | tr -d ' ')
+    printf '%-16s %-10s %-8s %s fichier(s)\n' "${nm:-?}" "${ver:-?}" "${sz:-0} o" "${nf:-0}"
+    n=$((n + 1))
+  done
+  [ "$n" -gt 0 ] || printf '(aucun paquet installé)\n'
+  return 0
+}
+
+pkg_info() {
+  nm="${1:-}"; [ -n "$nm" ] || die "usage: osctl pkg info <nom>"
+  r="$PKGDB/db/$nm.json"
+  [ -f "$r" ] || die "paquet non installé: $nm"
+  printf 'nom     : %s\n' "$(pkg_json_str "$r" name)"
+  printf 'version : %s\n' "$(pkg_json_str "$r" version)"
+  printf 'arch    : %s\n' "$(pkg_json_str "$r" arch)"
+  printf 'taille  : %s o\n' "$(pkg_json_num "$r" size)"
+  printf 'sha256  : %s\n' "$(pkg_json_str "$r" archive_sha256)"
+  printf 'source  : %s\n' "$(pkg_json_str "$r" source)"
+  printf 'deps    : %s\n' "$(pkg_json_arr "$r" deps | tr '\n' ' ')"
+  printf 'fichiers:\n'
+  pkg_json_arr "$r" files | sed 's/^/  \//'
+  return 0
+}
+
+cmd_pkg() {
+  sub="${1:-}"; [ $# -gt 0 ] && shift
+  case "$sub" in
+    list|ls)       pkg_list "${1:-}" ;;
+    info)          pkg_info "${1:-}" ;;
+    add|install)   pkg_add "$@" ;;
+    remove|rm|del) pkg_remove "$@" ;;
+    pack|build)    pkg_pack "$@" ;;
+    *) die "usage: osctl pkg <add|remove|list|info|pack> ..." ;;
+  esac
+}
+
+cmd_key() {
+  sub="${1:-}"
+  [ "$sub" = add ] || die "usage: osctl key add <clé-publique>"
+  shift
+  key="${1:-}"
+  [ -n "$key" ] || die "clé manquante"
+  case "$key" in
+    ssh-*|ecdsa-*|sk-*) ;;
+    *) die "clé invalide (attendu: ssh-… / ecdsa-… / sk-…)" ;;
+  esac
+  mkdir -p /root/.ssh 2>/dev/null || die "impossible de créer /root/.ssh"
+  chmod 700 /root/.ssh
+  [ -f /root/.ssh/authorized_keys ] || : > /root/.ssh/authorized_keys
+  chmod 600 /root/.ssh/authorized_keys
+  grep -qxF "$key" /root/.ssh/authorized_keys 2>/dev/null || printf '%s\n' "$key" >> /root/.ssh/authorized_keys
+  printf 'osctl: clé ajoutée (%s clé(s) autorisée(s) pour root)\n' "$(wc -l < /root/.ssh/authorized_keys)"
+}
+
+# --- config déclarative : lecture sans python (busybox ash) ----------------
+# Émet des lignes TSV : HOST<TAB>val | USER<TAB>nom | KEY<TAB>user<TAB>clé | PORT<TAB>n
+conf_dump() {
+  awk '
+  function trim(s) { gsub(/^[ \t\r]+|[ \t\r]+$/, "", s); return s }
+  function unq(s)  {
+    c = substr(s, 1, 1); d = substr(s, length(s), 1)
+    if ((c == "\"" && d == "\"") || (c == "\047" && d == "\047")) s = substr(s, 2, length(s) - 2)
+    return s
+  }
+  BEGIN { sect = ""; cur = ""; svc = "" }
+  {
+    line = $0; sub(/\r$/, "", line)
+    if (line ~ /^[ \t]*$/ || line ~ /^[ \t]*#/) next
+    ind = (line ~ /^[ \t]/)
+    t = trim(line)
+    if (!ind) {
+      if (t ~ /^[A-Za-z_]+:/) {
+        k = t; sub(/:.*/, "", k)
+        v = unq(trim(substr(t, index(t, ":") + 1)))
+        sect = k
+        if (k == "hostname" && v != "") print "HOST\t" v
+      }
+      next
+    }
+    if (sect == "users") {
+      if (t ~ /^-/) {
+        item = trim(substr(t, 2))
+        if (item ~ /^name:/) {
+          cur = unq(trim(substr(item, index(item, ":") + 1)))
+          if (cur != "") print "USER\t" cur
+        } else if (item != "") {
+          print "KEY\t" cur "\t" item
+        }
+      }
+      next
+    }
+    if (sect == "services") {
+      if (t ~ /^-/) {
+        item = trim(substr(t, 2))
+        if (item ~ /^name:/) {
+          svc = unq(trim(substr(item, index(item, ":") + 1)))
+          if (svc != "") print "SERVICE\t" svc
+        }
+      } else if (t ~ /^exec:/) {
+        v = unq(trim(substr(t, index(t, ":") + 1)))
+        if (svc != "") print "SVCEXEC\t" svc "\t" v
+      } else if (t ~ /^restart:/) {
+        v = unq(trim(substr(t, index(t, ":") + 1)))
+        if (svc != "") print "SVCRESTART\t" svc "\t" v
+      } else if (t ~ /^critical:/) {
+        v = unq(trim(substr(t, index(t, ":") + 1)))
+        if (svc != "") print "SVCCRIT\t" svc "\t" v
+      }
+      next
+    }
+    if (sect == "firewall") {
+      if (t ~ /^ports:/) {
+        v = unq(trim(substr(t, index(t, ":") + 1)))
+        gsub(/[][",]/, " ", v)
+        n = split(v, a, /[ \t]+/)
+        for (i = 1; i <= n; i++) if (a[i] ~ /^[0-9]+$/) print "PORT\t" a[i]
+      } else if (t ~ /^-/) {
+        v = unq(trim(substr(t, 2)))
+        if (v ~ /^[0-9]+$/) print "PORT\t" v
+      }
+      next
+    }
+  }' "$1"
+}
+
+# --- osctl apply / diff (v0.10) : converge l'état vers la config -----------
+DRY=0
+CHANGES=0
+changed() { CHANGES=$((CHANGES + 1)); }
+
+apply_hostname() {
+  want="${1:-}"; [ -n "$want" ] || return 0
+  cur=$(hostname 2>/dev/null || cat /proc/sys/kernel/hostname 2>/dev/null || true)
+  [ "$cur" = "$want" ] && return 0
+  if [ "$DRY" = 1 ]; then say "diff: hostname $cur -> $want"; changed; return 0; fi
+  hostname "$want" 2>/dev/null || die "hostname $want refusé"
+  say "hostname -> $want"; changed
+}
+
+apply_user() {
+  u="${1:-}"; [ -n "$u" ] || return 0
+  [ "$u" = root ] && return 0
+  case "$u" in *[!a-z0-9_-]*) die "nom d'utilisateur invalide: $u" ;; esac
+  home="/home/$u"
+  if ! grep -q "^$u:" /etc/passwd 2>/dev/null; then
+    if [ "$DRY" = 1 ]; then say "diff: créer l'utilisateur $u ($home)"; changed; return 0; fi
+    mkdir -p /home 2>/dev/null
+    grep -q "^$u:" /etc/group 2>/dev/null || addgroup "$u" >/dev/null 2>&1 || die "addgroup $u impossible"
+    adduser -D -G "$u" -h "$home" -s /bin/sh "$u" >/dev/null 2>&1 || die "adduser $u impossible"
+    say "utilisateur $u créé"; changed
+  fi
+  mkdir -p "$home/.ssh" 2>/dev/null || return 0
+  chmod 700 "$home" "$home/.ssh" 2>/dev/null
+  chown "$u:$u" "$home" "$home/.ssh" 2>/dev/null
+  return 0
+}
+
+apply_keys() { # $1 user, clés attendues dans /tmp/osctl-keys.<user>
+  u="${1:-}"
+  kf="/tmp/osctl-keys.$u"
+  [ -f "$kf" ] || return 0
+  if [ "$u" = root ]; then ak=/root/.ssh/authorized_keys; else ak="/home/$u/.ssh/authorized_keys"; fi
+  mkdir -p "$(dirname "$ak")" 2>/dev/null
+  added=0
+  while IFS= read -r k; do
+    [ -n "$k" ] || continue
+    grep -qxF "$k" "$ak" 2>/dev/null && continue
+    if [ "$DRY" = 1 ]; then say "diff: clé SSH à ajouter pour $u"; changed; continue; fi
+    [ -f "$ak" ] || : > "$ak"
+    printf '%s\n' "$k" >> "$ak"
+    added=$((added + 1))
+  done < "$kf"
+  if [ "$added" -gt 0 ]; then
+    chmod 700 "$(dirname "$ak")" 2>/dev/null; chmod 600 "$ak" 2>/dev/null
+    [ "$u" = root ] || chown "$u:$u" "$ak" 2>/dev/null
+    say "$added clé(s) SSH ajoutée(s) pour $u"; changed
+  fi
+  return 0
+}
+
+# Aucun compte ne doit avoir un mot de passe vide/faible : SSH par clé uniquement
+apply_lockpw() {
+  [ -r /etc/shadow ] || return 0
+  n=$(awk -F: '$2 == "" || $2 == "*" { c++ } END { print c + 0 }' /etc/shadow 2>/dev/null)
+  case "$n" in ''|*[!0-9]*) n=0 ;; esac
+  [ "$n" -gt 0 ] || return 0
+  if [ "$DRY" = 1 ]; then say "diff: verrouiller $n mot(s) de passe vide/faible"; changed; return 0; fi
+  awk -F: 'BEGIN { OFS = ":" } $2 == "" || $2 == "*" { $2 = "!" } { print }' /etc/shadow > /etc/shadow.new \
+    && mv /etc/shadow.new /etc/shadow && chmod 600 /etc/shadow
+  say "mots de passe faibles verrouillés ($n)"; changed
+  return 0
+}
+
+# durcissement noyau par défaut (v0.11) : sysctls + persistance /etc/sysctl.d
+sysctl_path() { printf '/proc/sys/%s' "$(printf '%s' "$1" | tr . /)"; }
+
+apply_sysctl() {
+  n=0
+  for kv in $SYSCTL_HARDEN; do
+    k=${kv%%:*}; v=${kv##*:}
+    p=$(sysctl_path "$k")
+    [ -w "$p" ] || continue
+    cur=$(cat "$p" 2>/dev/null || true)
+    [ "$cur" = "$v" ] && continue
+    if [ "$DRY" = 1 ]; then say "diff: $k = $v (actuel: ${cur:-?})"; changed; continue; fi
+    printf '%s\n' "$v" > "$p" 2>/dev/null || { say "sysctl: $k non applicable"; continue; }
+    n=$((n + 1))
+  done
+  if [ "$DRY" != 1 ]; then
+    mkdir -p /etc/sysctl.d 2>/dev/null
+    f=/etc/sysctl.d/99-system.conf
+    if [ ! -f "$f" ]; then
+      {
+        echo "# FuraxOS — durcissement par défaut (généré par osctl apply)"
+        for kv in $SYSCTL_HARDEN; do printf '%s = %s\n' "${kv%%:*}" "${kv##*:}"; done
+      } > "$f" 2>/dev/null || true
+    fi
+  fi
+  [ "$n" -gt 0 ] && { say "sysctls durcis ($n valeur(s))"; changed; }
+  return 0
+}
+
+# dropbear : root SSH interdit (-w), clés uniquement (dropbear compilé sans mdp)
+apply_ssh() {
+  db=""
+  command -v dropbear >/dev/null 2>&1 && db=$(command -v dropbear)
+  [ -n "$db" ] || { [ -x /sbin/dropbear ] && db=/sbin/dropbear; }
+  [ -n "$db" ] || { say "ssh: dropbear absent"; return 0; }
+  pid=$(cat /var/run/dropbear.pid 2>/dev/null || true)
+  if [ -n "$pid" ] && [ -r "/proc/$pid/cmdline" ]; then
+    tr '\0' '\n' < "/proc/$pid/cmdline" | grep -qx -- '-w' && return 0
+    if [ "$DRY" = 1 ]; then say "diff: redémarrer dropbear avec -w (root SSH interdit)"; changed; return 0; fi
+    kill "$pid" 2>/dev/null; sleep 0.3
+  elif [ "$DRY" = 1 ]; then
+    say "diff: démarrer dropbear (-w, root SSH interdit)"; changed; return 0
+  fi
+  mkdir -p /var/run /var/log 2>/dev/null
+  if [ -f /data/etc/dropbear/dropbear_ed25519_host_key ]; then
+    "$db" -w -p 22 -r /data/etc/dropbear/dropbear_ed25519_host_key \
+      -P /var/run/dropbear.pid >/var/log/dropbear.log 2>&1
+  else
+    "$db" -w -R -p 22 -P /var/run/dropbear.pid >/var/log/dropbear.log 2>&1
+  fi
+  sleep 0.3
+  say "ssh: dropbear actif (-w, root interdit, clés uniquement)"; changed
+  return 0
+}
+
+# nftables : deny incoming sauf ports déclarés (table inet osctl)
+apply_firewall() { # $1 = fichier de ports (un par ligne)
+  pf="${1:-}"; [ -f "$pf" ] || return 0
+  nft=""
+  command -v nft >/dev/null 2>&1 && nft=$(command -v nft)
+  [ -n "$nft" ] || { [ -x /sbin/nft ] && nft=/sbin/nft; }
+  [ -n "$nft" ] || { say "firewall: binaire nft absent — ignoré"; return 0; }
+  want=$(sort -n -u "$pf" 2>/dev/null | tr '\n' ' ' | sed 's/ *$//')
+  wantlist="$want"
+  if [ -n "$want" ]; then want=$(printf '%s\n' $want | sed 's/$/, /' | tr -d '\n'); want=${want%, }; fi
+  cur=$("$nft" list table inet osctl 2>/dev/null || true)
+  curports=""
+  if [ -n "$cur" ]; then
+    curports=$(printf '%s\n' "$cur" | grep 'tcp dport' | grep -o '[0-9][0-9]*' | sort -n -u | tr '\n' ' ' | sed 's/ *$//')
+  fi
+  if [ -n "$cur" ] && printf '%s\n' "$cur" | grep -q 'policy drop' && [ "$curports" = "$wantlist" ]; then
+    return 0
+  fi
+  if [ "$DRY" = 1 ]; then
+    say "diff: firewall nftables (ports: ${want:-aucun}, policy drop)"; changed; return 0
+  fi
+  {
+    echo "table inet osctl"
+    echo "delete table inet osctl"
+    echo "table inet osctl {"
+    echo "  chain input {"
+    echo "    type filter hook input priority 0; policy drop;"
+    echo "    ct state established,related accept"
+    echo "    iif lo accept"
+    [ -n "$want" ] && echo "    tcp dport { $want } accept"
+    echo "  }"
+    echo "  chain output { type filter hook output priority 0; policy accept; }"
+    echo "}"
+  } | "$nft" -f - >/dev/null 2>&1 || { say "firewall: échec du chargement nft"; return 1; }
+  say "firewall: ports tcp { ${want:-aucun} } ouverts, reste en drop"; changed
+  return 0
+}
+
+# --- services (v0.6) : supervision simple (pas de conteneur, pas de systemd) --
+SDIR="/var/lib/osctl/services"
+
+svc_pid() { # <nom> -> pid si vivant
+  f="/var/run/$1.pid"
+  [ -f "$f" ] || return 0
+  p=$(cat "$f" 2>/dev/null)
+  [ -n "$p" ] && [ -d "/proc/$p" ] && printf '%s\n' "$p"
+  return 0
+}
+
+svc_decl() { # -> "name<TAB>exec<TAB>restart" par service declare
+  conf_dump "${CONF:-/etc/system.yaml}" 2>/dev/null | awk -F'\t' '
+    $1 == "SERVICE" { n = $2; if (!(n in seen)) { seen[n] = 1; order[++k] = n }; ex[n] = ""; rs[n] = ""; cr[n] = "" }
+    $1 == "SVCEXEC" { ex[$2] = $3 }
+    $1 == "SVCRESTART" { rs[$2] = $3 }
+    $1 == "SVCCRIT" { cr[$2] = $3 }
+    END { for (i = 1; i <= k; i++) { n = order[i]; printf "%s\t%s\t%s\t%s\n", n, ex[n], rs[n], cr[n] } }'
+}
+
+svc_launch() { # <nom> <commande>
+  mkdir -p /var/run /var/log 2>/dev/null
+  setsid sh -c "$2" >> "/var/log/$1.log" 2>&1 &
+  p=$!
+  printf '%s\n' "$p" > "/var/run/$1.pid"
+  printf '%s\n' "$p"
+}
+
+svc_panic() { # <nom> : service critique mort -> kernel panic
+  say "SERVICE CRITIQUE ARRÊTÉ : $1 -> kernel panic"
+  printf 'osctl: service critique %s arrêté -> kernel panic\n' "$1" > /dev/kmsg 2>/dev/null || true
+  if [ -w /proc/sysrq-trigger ]; then
+    printf 'c' > /proc/sysrq-trigger 2>/dev/null || true
+  fi
+  # filet de sécurité si sysrq inactif : tuer PID 1 => "Attempted to kill init" = kernel panic
+  kill -SEGV 1 2>/dev/null || true
+  sleep 5
+  return 0
+}
+
+svc_kill() {
+  p=$(svc_pid "$1")
+  [ -n "$p" ] && kill "$p" 2>/dev/null
+  rm -f "/var/run/$1.pid" 2>/dev/null
+  return 0
+}
+
+apply_services() {
+  TAB=$(printf '\t')
+  mkdir -p "$SDIR" 2>/dev/null || return 0
+  decl=$(svc_decl)
+  names=""
+  if [ -n "$decl" ]; then
+    while IFS="$TAB" read -r n cmd rs cr; do
+      [ -n "$n" ] || continue
+      case "$n" in *[!a-z0-9._-]*) say "service: nom invalide ignoré: $n"; continue ;; esac
+      [ -n "$cmd" ] || { say "service $n: exec manquant — ignoré"; continue; }
+      case "$cr" in true|yes|oui|1) cr=yes ;; *) cr=no ;; esac
+      names="$names $n"
+      printf '%s\n' "$cmd" > "$SDIR/$n.cmd"
+      printf '%s\n' "${rs:-no}" > "$SDIR/$n.restart"
+      printf '%s\n' "$cr" > "$SDIR/$n.crit"
+      [ -n "$(svc_pid "$n")" ] && continue
+      # service critique déjà démarré une fois et maintenant mort -> panic
+      if [ "$cr" = yes ] && [ -f "$SDIR/$n.started" ]; then svc_panic "$n"; continue; fi
+      if [ "$DRY" = 1 ]; then say "diff: démarrer le service $n"; changed
+      else
+        p=$(svc_launch "$n" "$cmd")
+        : > "$SDIR/$n.started"
+        say "service $n démarré (pid $p)"; changed
+      fi
+    done <<EOF
+$decl
+EOF
+  fi
+  # services retires de la config -> arret
+  for f in "$SDIR"/*.cmd; do
+    [ -f "$f" ] || continue
+    n=$(basename "$f" .cmd)
+    case " $names " in *" $n "*) continue ;; esac
+    if [ -n "$(svc_pid "$n")" ]; then
+      if [ "$DRY" = 1 ]; then say "diff: arrêter le service $n"; changed
+      else svc_kill "$n"; say "service $n arrêté"; changed; fi
+    fi
+    rm -f "$SDIR/$n.cmd" "$SDIR/$n.restart" "$SDIR/$n.crit" "$SDIR/$n.started" 2>/dev/null
+  done
+  return 0
+}
+
+cmd_services() {
+  case "${1:-}" in
+    -h|--help) say "usage: osctl services [--ensure|--restart <nom>|--stop <nom>]" ; return 0 ;;
+    --ensure) DRY=0; apply_services >/dev/null 2>&1; return 0 ;;
+    --restart)
+      shift; n="${1:-}"; [ -n "$n" ] || die "usage: osctl services --restart <nom>"
+      [ -f "$SDIR/$n.cmd" ] || die "service inconnu: $n"
+      svc_kill "$n"
+      p=$(svc_launch "$n" "$(cat "$SDIR/$n.cmd")")
+      say "service $n redémarré (pid $p)"; return 0 ;;
+    --stop)
+      shift; n="${1:-}"; [ -n "$n" ] || die "usage: osctl services --stop <nom>"
+      svc_kill "$n"; rm -f "$SDIR/$n.started" 2>/dev/null; say "service $n arrêté"; return 0 ;;
+  esac
+  names=$(ls "$SDIR"/*.cmd 2>/dev/null | wc -l | tr -d ' ')
+  [ "$names" -gt 0 ] || { say "aucun service déclaré (section services: dans $CONF)"; return 0; }
+  printf '%-16s %-9s %-7s %s\n' NOM ÉTAT PID COMMANDE
+  for f in "$SDIR"/*.cmd; do
+    n=$(basename "$f" .cmd)
+    p=$(svc_pid "$n")
+    if [ -n "$p" ]; then st="actif"; else st="arrêté"; fi
+    printf '%-16s %-9s %-7s %s\n' "$n" "$st" "${p:--}" "$(cat "$f" 2>/dev/null)"
+  done
+  return 0
+}
+
+cmd_apply() {
+  DRY=0
+  case "${1:-}" in --dry-run|-n) DRY=1 ;; esac
+  [ "$DRY" = 1 ] || [ -w /etc/passwd ] || die "apply doit tourner en root"
+  [ -f "$CONF" ] || die "config introuvable: $CONF"
+  dump=$(conf_dump "$CONF") || die "config illisible: $CONF"
+  CHANGES=0
+  du=/tmp/osctl-dump.$$
+  uf=/tmp/osctl-users.$$
+  pf=/tmp/osctl-ports.$$
+  rm -f /tmp/osctl-keys.* "$du" "$uf" "$pf" 2>/dev/null || true
+  : > "$uf"; : > "$pf"
+  [ "$DRY" = 1 ] && rm -f /tmp/osctl-keys.* 2>/dev/null
+  printf '%s\n' "$dump" > "$du"
+  TAB=$(printf '\t')
+  while IFS="$TAB" read -r kind a b; do
+    case "$kind" in
+      HOST) apply_hostname "$a" ;;
+      USER) apply_user "$a"; grep -qxF "$a" "$uf" 2>/dev/null || printf '%s\n' "$a" >> "$uf" ;;
+      KEY)  [ -n "$a" ] && printf '%s\n' "$b" >> "/tmp/osctl-keys.$a" ;;
+      PORT) [ -n "$a" ] && printf '%s\n' "$a" >> "$pf" ;;
+    esac
+  done < "$du"
+  # clés : seulement pour les utilisateurs déclarés
+  while IFS= read -r u; do
+    [ -n "$u" ] && apply_keys "$u"
+  done < "$uf"
+  apply_lockpw
+  apply_sysctl
+  apply_ssh
+  apply_firewall "$pf"
+  apply_services
+  rm -f "$du" "$uf" "$pf" /tmp/osctl-keys.* 2>/dev/null || true
+  if [ "$DRY" = 1 ]; then say "diff: $CHANGES changement(s) à appliquer"
+  else say "apply: $CHANGES changement(s)"; fi
+}
+
+
+cmd_info() {
+  case "${1:-}" in
+    -h|--help) say "usage: osctl info   (version, codename, noyau, uptime, slot, paquets)"; return 0 ;;
+  esac
+  ui_r=""; ui_a=""; ui_b=""; ui_d=""
+  if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != dumb ]; then
+    ui_r=$(printf '\033[0m'); ui_a=$(printf '\033[38;5;141m')
+    ui_b=$(printf '\033[1m'); ui_d=$(printf '\033[2m')
+  fi
+  ver=$(ver_of /etc/os-release 2>/dev/null); [ -n "$ver" ] || ver="?"
+  code=$(sed -n 's/^VERSION_CODENAME=//p' /etc/os-release 2>/dev/null | tr -d '"')
+  [ -n "$code" ] || code="?"
+  kern=$(uname -r 2>/dev/null || echo "?")
+  up=$(awk '{printf "%d min", $1 / 60}' /proc/uptime 2>/dev/null || echo "?")
+  sl=$(state_field slot 2>/dev/null); [ -n "$sl" ] || sl="?"
+  npkg=$(ls "$PKGDB/db"/*.json 2>/dev/null | wc -l | tr -d ' ')
+
+  printf '%s%s%s\n' "$ui_a" "$ART" "$ui_r"
+  printf '  %sVersion%s    %s%s%s\n'   "$ui_d" "$ui_r" "$ui_b" "$ver" "$ui_r"
+  printf '  %sCodename%s   %s%s%s\n'   "$ui_d" "$ui_r" "$ui_b" "$code" "$ui_r"
+  printf '  %sKernel%s     %s\n'       "$ui_d" "$ui_r" "$kern"
+  printf '  %sUptime%s     %s\n'       "$ui_d" "$ui_r" "$up"
+  printf '  %sSlot%s       %s\n'       "$ui_d" "$ui_r" "$sl"
+  printf '  %sPackages%s   %s\n\n'     "$ui_d" "$ui_r" "$npkg"
+  return 0
+}
+
+usage() {
+  cat <<EOF
+osctl $VERSION — le contrôle de FuraxOS
+
+Usage: osctl <commande> [options]
+
+  version                affiche la version
+  status [--json]        état de la machine (slot, essais, image)
+  slot [--short|--tries|--json]  état des slots A/B
+  config                 valide $CONF
+  update <tar.gz> [sha]  installe l'image dans le slot inactif (essai 1)
+  boot-ok                confirme le slot courant (essais -> 0)
+  rollback [--reboot]    revient au slot précédent
+  apply [--dry-run]      converge la config (hostname, users+clés, ssh, firewall, sysctls)
+  diff                   montre ce qui changerait (apply --dry-run)
+  services [--restart|--stop <nom>]  services déclarés (actif/arrêté, pid, commande)
+                             un service avec `critical: true` qui meurt = kernel panic
+  info                   fiche du système (version, codename, noyau, uptime, slot, paquets)
+  doctor [--json]        diagnostic (noyau, horloge, RAM, disque, config, pare-feu, ssh, sysctls, slot)
+  pkg add <fpkg|url> [sha]  installe un paquet .fpkg (sha256 vérifié, deps contrôlées)
+  pkg remove <nom>       désinstalle un paquet (refusé si un autre paquet en dépend)
+  pkg list [--json]      paquets installés ($PKGDB/db.json)
+  pkg info <nom>         détail d'un paquet (fichiers, deps, sha256)
+  pkg pack <dir> <nom> <ver> [deps]  fabrique un .fpkg depuis un dossier
+  key add <clé>          ajoute une clé SSH (root)
+EOF
+}
+
+case "${1:-}" in
+  version|--version|-V) cmd_version ;;
+  status)  shift; cmd_status "${1:-}" ;;
+  slot)    shift; cmd_slot "${1:-}" ;;
+  boot-ok) cmd_boot_ok ;;
+  rollback) shift; cmd_rollback "${1:-}" ;;
+  update)  shift; cmd_update "$@" ;;
+  apply)   shift; cmd_apply "${1:-}" ;;
+  diff)    cmd_apply --dry-run ;;
+  config)  cmd_config ;;
+  doctor)  shift; cmd_doctor "${1:-}" ;;
+  info|about|os-info) shift; cmd_info "$@" ;;
+  services|svc) shift; cmd_services "$@" ;;
+  pkg)     shift; cmd_pkg "$@" ;;
+  key)     shift; cmd_key "$@" ;;
+  ""|-h|--help|help) usage ;;
+  *) die "commande inconnue: $1 (essaie: osctl help)" ;;
+esac

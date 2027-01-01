@@ -1,0 +1,13 @@
+# Le code source de FuraxOS est prive : ce depot ne contient que
+# la doc, les releases et les issues. Tout ce qui est code/source est ignore.
+bin/
+build/
+*.sh
+*.c
+*.h
+*.S
+*.py
+rootfs/
+initramfs/
+src/
+Makefile*

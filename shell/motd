@@ -1,0 +1,17 @@
+#!/bin/sh
+# motd — une ligne d'état factuelle au login (pas de bannière décorative)
+
+ver_of() { # $1 = fichier os-release -> version
+  [ -f "$1" ] || return 1
+  sed -n 's/^VERSION=//p' "$1" 2>/dev/null | tr -d '"' | head -1
+}
+ver=$(ver_of /etc/os-release 2>/dev/null)
+k=$(uname -r 2>/dev/null)
+host=$(hostname 2>/dev/null)
+slot=$(osctl slot --short 2>/dev/null)
+ip4=$(ip -4 addr show scope global 2>/dev/null | awk '/inet /{print $2; exit}' | cut -d/ -f1)
+
+line="FuraxOS ${ver:-?} · linux ${k:-?} · ${host:-?}"
+[ -n "$slot" ] && line="$line · slot $slot"
+[ -n "$ip4" ] && line="$line · $ip4"
+printf '%s\n' "$line"

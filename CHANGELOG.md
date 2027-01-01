@@ -1,0 +1,45 @@
+# FuraxOS — versions
+
+Une version = **plusieurs fonctionnalités livrées ensemble**.
+Les retouches cosmétiques (prompt, alias, textes) ne créent pas de version.
+
+## 0.1 — premier boot
+- noyau Linux 6.12 (config tinyconfig + : série 8250, initrd, devtmpfs, ext4, virtio, net)
+- busybox statique (musl) + initramfs + `/init` → `rcS` + shell de secours
+- console série, boot vérifié en QEMU
+
+## 0.2 — système installable
+- rootfs sur disque ext2, `/system` → slot actif
+- slots **A/B**, compteur d'essais, `osctl boot-ok`, **rollback automatique**
+- **ISO hybride BIOS + UEFI** (isolinux + GRUB EFI, MBR isohybride + GPT)
+- `osctl update` / `rollback` / `slot`
+
+## 0.3 — réseau et pare-feu
+- DHCP (udhcpc), DNS (`/etc/resolv.conf`), HTTP, IPv6, conntrack
+- **nftables** statique (binaire maison) : table `inet osctl`, policy drop + ports déclarés
+- SSH dropbear (clés hôte persistantes dans `/data`)
+
+## 0.4 — configuration déclarative et diagnostic
+- `/etc/system.yaml` (ou `/data/system.yaml` injectée au 1er boot)
+- **`osctl apply`** / `diff` : hostname, users + clés SSH, ssh (root interdit, `-w`), firewall
+- **`osctl doctor`** (9 contrôles) + sysctls durcis par défaut
+- `osctl status --json`, idempotence de `apply` vérifiée en VM
+
+## 0.5 — paquets (version courante)
+- format **`.fpkg`** (tar.gz : `meta.json` + `files.tar.gz`, sha256, deps) + `osctl pkg`
+- **`fpkg`** façon apt : `update`, `upgrade`, `install`, `remove`, `search`, `show`, `list`,
+  `mkrepo`, `clean` ; dépôts `deb <url>` dans `/etc/fpkg/sources.list`
+- **`fpkg convert`** : `.deb` et Arch (`.pkg.tar.xz/gz/zst`) → `.fpkg` (+ `zstd` statique)
+- **`fpkg compat`** : couche glibc Debian (libc6 + libgcc-s1) → les binaires Debian convertis
+  s'exécutent (test VM : `hello` → *Hello, world!*)
+- UI `fpkg` (couleurs, plan de paquets, bilan)
+- shell : prompt coloré 1 ligne, alias `ll/la/l/..`, ligne d'état au login
+
+## 0.6 — services déclarés (version courante)
+- `services:` dans `system.yaml` : `name`, `exec` (commande), `restart: always|no`
+- `osctl apply` démarre les services déclarés (^ log `/var/log/<nom>.log`, pid `/var/run/<pid>.pid`),
+  arrête ceux retirés de la config ; idempotent (0 changement si déjà lancé)
+- boucle de surveillance dans `rcS` (`osctl services --ensure` toutes les 5 s) : relance un service mort
+- `osctl services` (état/pid/commande), `--restart <nom>`, `--stop <nom>`
+- fix : `conf_dump` ne mange plus les guillemets des valeurs qui en contiennent (`exec: sh -c '…'`)
+- test VM : `build/test-services.sh` (démarrage par apply, HTTP 8080, kill -9 -> relance, apply idempotent)
