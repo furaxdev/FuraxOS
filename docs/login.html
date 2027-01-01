@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Connexion — FuraxOS</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="wrap bar">
+    <a class="brand" href="./">FuraxOS</a>
+    <nav aria-label="Navigation principale">
+      <a href="pro.html">Pro</a>
+      <a href="https://github.com/furaxdev/FuraxOS/releases">Releases</a>
+      <a href="https://github.com/furaxdev/FuraxOS">GitHub</a>
+      <a href="login.html" aria-current="page">Connexion</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="card">
+    <p class="kicker">Compte</p>
+    <h1>Connexion</h1>
+    <p class="sub">Accéder au tableau de bord FuraxOS.</p>
+    <form id="f" novalidate>
+      <label for="email">E-mail</label>
+      <input id="email" name="email" type="email" autocomplete="email" placeholder="vous@exemple.dev" required>
+      <label for="password">Mot de passe</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" placeholder="••••••••" required>
+      <button class="btn solid block" type="submit">Se connecter</button>
+      <p class="msg" id="msg" role="status" aria-live="polite"></p>
+    </form>
+    <p class="hint">Pas encore de compte ? <a href="signup.html">Créer un compte</a></p>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap bar">
+    <span>FuraxOS — releases et documentation publiques.</span>
+    <span><a href="./">Accueil</a> · <a href="pro.html">Pro</a></span>
+  </div>
+</footer>
+
+<script src="auth.js"></script>
+<script>
+document.getElementById('f').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const msg = document.getElementById('msg');
+  msg.className = 'msg'; msg.textContent = '…';
+  try {
+    await FuraxAuth.login({
+      email: document.getElementById('email').value,
+      password: document.getElementById('password').value,
+    });
+    location.href = 'dashboard.html';
+  } catch (err) {
+    msg.className = 'msg err'; msg.textContent = err.message;
+  }
+});
+</script>
+</body>
+</html>

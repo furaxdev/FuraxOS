@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tableau de bord — FuraxOS</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<style>
+  .dash{padding:44px 0 10px}
+  .dash h1{font-size:clamp(28px,3.6vw,40px);margin-bottom:4px}
+  .who{color:var(--muted);font-size:15.5px;margin:0 0 34px}
+  .stats{display:grid;grid-template-columns:repeat(3,1fr);border-top:1.5px solid var(--line);border-bottom:1.5px solid var(--line);margin-bottom:44px}
+  .stat{padding:20px 0;border-right:1.5px solid var(--line)}
+  .stat:nth-child(2){padding-left:24px}
+  .stat:nth-child(3){padding-left:24px;border-right:0}
+  .stat .k{font-family:var(--f-head);font-size:12.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
+  .stat .v{font-family:var(--f-head);font-size:24px;font-weight:600;letter-spacing:-.01em;margin-top:4px}
+  .panels{display:grid;grid-template-columns:1.1fr .9fr;gap:40px;align-items:start}
+  h2{font-family:var(--f-head);font-size:20px;letter-spacing:-.01em;margin:0 0 14px}
+  .tblwrap{border:1.5px solid var(--line);overflow-x:auto}
+  table{border-collapse:collapse;width:100%;font-size:14.5px}
+  th,td{text-align:left;padding:11px 14px;border-bottom:1.5px solid var(--line);white-space:nowrap}
+  th{font-family:var(--f-head);font-size:12.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);font-weight:600}
+  tr:last-child td{border-bottom:0}
+  .pill{font-size:12.5px;border:1.5px solid var(--line);padding:2px 8px}
+  .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:8px}
+  .out{margin-top:14px;font-size:14.5px}
+  .out.ok{color:var(--ok)} .out.err{color:var(--err)}
+  @media (max-width:860px){
+    .stats{grid-template-columns:1fr}
+    .stat{border-right:0;border-bottom:1.5px solid var(--line);padding-left:0!important}
+    .stat:last-child{border-bottom:0}
+    .panels{grid-template-columns:1fr}
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap bar">
+    <a class="brand" href="./">FuraxOS</a>
+    <nav aria-label="Navigation principale">
+      <a href="pro.html">Pro</a>
+      <a href="dashboard.html" aria-current="page">Dashboard</a>
+      <a href="https://github.com/furaxdev/FuraxOS/releases">Releases</a>
+      <a href="#" id="logout">Déconnexion</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap dash">
+  <p class="kicker">Tableau de bord</p>
+  <h1 id="hello">…</h1>
+  <p class="who" id="who"></p>
+
+  <div class="stats">
+    <div class="stat"><div class="k">Plan</div><div class="v" id="plan">—</div></div>
+    <div class="stat"><div class="k">Clé Pro</div><div class="v mono" id="key">—</div></div>
+    <div class="stat"><div class="k">Machines</div><div class="v" id="nmach">—</div></div>
+  </div>
+
+  <div class="panels">
+    <section aria-labelledby="t-machines">
+      <h2 id="t-machines">Machines</h2>
+      <div class="tblwrap">
+        <table>
+          <thead><tr><th>Nom</th><th>OS</th><th>Slot</th><th>Dernier contact</th></tr></thead>
+          <tbody id="machines"></tbody>
+        </table>
+      </div>
+      <p class="hint">Ces machines sont des exemples de démonstration (stockés dans ce navigateur).</p>
+    </section>
+
+    <section aria-labelledby="t-key">
+      <h2 id="t-key">Attacher une clé Pro</h2>
+      <form id="kf" novalidate>
+        <label for="k">Clé <span style="color:#475569;font-weight:400">FX1-XXXX-XXXX-XXXX</span></label>
+        <input id="k" class="mono" type="text" placeholder="FX1-59MZ-L2JP-4EEB" autocomplete="off" spellcheck="false">
+        <button class="btn solid block" type="submit">Attacher la clé</button>
+        <p class="out" id="kout" role="status" aria-live="polite"></p>
+      </form>
+      <p class="hint">Sur la machine : <code>sudo osctl pro attach &lt;clé&gt;</code>. Ici, la clé est
+      vérifiée hors ligne (même règle de checksum).</p>
+    </section>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap bar">
+    <span>FuraxOS — releases et documentation publiques.</span>
+    <span><a href="./">Accueil</a> · <a href="pro.html">Pro</a></span>
+  </div>
+</footer>
+
+<script src="auth.js"></script>
+<script>
+(function(){
+  const u = FuraxAuth.current();
+  if (!u) { location.replace('login.html'); return; }
+
+  const mask = k => k ? k.replace(/^FX1-....-....-/,'FX1-****-****-') : '—';
+  const fmt = d => new Date(d).toLocaleDateString('fr-FR', {year:'numeric',month:'short',day:'numeric'});
+
+  function render() {
+    const cur = FuraxAuth.current();
+    document.getElementById('hello').textContent = 'Bonjour, ' + cur.name.split(' ')[0] + '.';
+    document.getElementById('who').textContent = cur.email + ' · inscrit le ' + fmt(cur.createdAt);
+    document.getElementById('plan').textContent = cur.proKey ? 'Pro' : 'Free';
+    document.getElementById('key').textContent = mask(cur.proKey);
+    document.getElementById('nmach').textContent = cur.machines.length;
+    document.getElementById('machines').innerHTML = cur.machines.map(m =>
+      `<tr><td>${m.name}</td><td>${m.os}</td><td><span class="pill">${m.slot}</span></td><td>${fmt(m.last)}</td></tr>`
+    ).join('');
+  }
+  render();
+
+  document.getElementById('kf').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const out = document.getElementById('kout');
+    out.className = 'out'; out.textContent = '…';
+    const res = await FuraxAuth.checkProKey(document.getElementById('k').value);
+    if (!res.ok) { out.className = 'out err'; out.textContent = 'Clé refusée : ' + res.reason; return; }
+    await FuraxAuth.update(u => { u.proKey = res.key; u.plan = 'pro'; });
+    out.className = 'out ok'; out.textContent = 'Clé acceptée et attachée au compte.';
+    document.getElementById('k').value = '';
+    render();
+  });
+
+  document.getElementById('logout').addEventListener('click', (e) => {
+    e.preventDefault(); FuraxAuth.logout(); location.href = 'login.html';
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,71 @@
+:root{
+  --bg:#ffffff; --fg:#000000; --muted:#475569; --line:#000000;
+  --soft:#F1F5FD; --accent:#2563EB; --ink:#0F172A; --err:#DC2626; --ok:#15803D;
+  --f-head:"Space Grotesk",system-ui,sans-serif;
+  --f-body:"DM Sans",system-ui,sans-serif;
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--f-body);font-size:17px;line-height:1.55;
+     overflow-x:hidden}
+a{color:inherit}
+.wrap{max-width:1180px;margin:0 auto;padding:0 28px}
+header{border-bottom:1.5px solid var(--line)}
+.bar{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:72px;flex-wrap:wrap}
+.brand{font-family:var(--f-head);font-weight:700;font-size:21px;letter-spacing:-.01em;text-decoration:none}
+nav{display:flex;gap:2px;flex-wrap:wrap}
+nav a{font-family:var(--f-head);font-weight:500;font-size:15px;text-decoration:none;
+      padding:10px 14px;border:1.5px solid transparent;transition:background .2s,border-color .2s}
+nav a:hover{background:var(--soft);border-color:var(--line)}
+nav a[aria-current="page"]{border-color:var(--line)}
+a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{
+  outline:2px solid var(--accent);outline-offset:2px}
+
+/* --- scrollbars discrètes (fenêtres / blocs code) --- */
+*{scrollbar-width:thin;scrollbar-color:#94A3B8 transparent}
+::-webkit-scrollbar{width:9px;height:9px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background:#94A3B8;border-radius:0}
+::-webkit-scrollbar-thumb:hover{background:#64748B}
+::-webkit-scrollbar-corner{background:transparent}
+
+pre{border:1.5px solid var(--line);background:var(--ink);color:#E8E6E3;padding:22px;
+    font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13.5px;line-height:1.7;
+    overflow-x:auto;overflow-y:auto;max-height:70vh;max-width:100%;margin:0 0 18px;
+    scrollbar-color:#475569 transparent}
+pre::-webkit-scrollbar-thumb{background:#475569}
+
+/* --- formulaires / carte --- */
+.card{border:1.5px solid var(--line);padding:34px;max-width:520px;margin:56px auto}
+h1{font-family:var(--f-head);font-size:clamp(30px,4vw,42px);line-height:1.05;letter-spacing:-.02em;margin:0 0 8px;font-weight:700}
+.kicker{font-family:var(--f-head);font-size:12.5px;font-weight:600;letter-spacing:.14em;
+        text-transform:uppercase;color:var(--muted);margin:0 0 10px}
+.sub{color:var(--muted);font-size:16px;margin:0 0 26px}
+label{display:block;font-family:var(--f-head);font-weight:600;font-size:14px;margin:18px 0 6px}
+input[type=text],input[type=email],input[type=password]{
+  width:100%;padding:12px 14px;border:1.5px solid var(--line);border-radius:0;background:#fff;
+  font-family:var(--f-body);font-size:16px;color:var(--fg)}
+input::placeholder{color:#94A3B8}
+.btn{display:inline-block;font-family:var(--f-head);font-weight:600;font-size:15.5px;text-decoration:none;
+     padding:13px 22px;border:1.5px solid var(--line);background:#fff;color:var(--fg);cursor:pointer;
+     transition:background .2s,color .2s;border-radius:0}
+.btn.solid{background:var(--line);color:#fff}
+.btn.solid:hover{background:var(--accent);border-color:var(--accent)}
+.btn.ghost:hover{background:var(--soft)}
+.btn.block{display:block;width:100%;text-align:center;margin-top:26px}
+.msg{margin:16px 0 0;font-size:14.5px;min-height:1.2em}
+.msg.err{color:var(--err)}
+.msg.ok{color:var(--ok)}
+.hint{font-size:13.5px;color:var(--muted);margin-top:18px}
+.hint a{color:var(--accent);text-decoration:none}
+.hint a:hover{text-decoration:underline}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.92em;background:var(--soft);padding:1px 5px}
+footer{border-top:1.5px solid var(--line);padding:26px 0 40px;color:var(--muted);font-size:14px;margin-top:64px}
+footer .bar{min-height:0;height:auto}
+@media (max-width:640px){
+  .card{margin:32px auto;padding:24px 18px}
+  .wrap{padding:0 18px}
+  nav a{padding:8px 10px;font-size:14px}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
