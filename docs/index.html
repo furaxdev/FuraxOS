@@ -4,67 +4,187 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>FuraxOS — le système simple pour VPS</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
-  :root { color-scheme: dark; }
-  * { box-sizing: border-box; }
-  body { margin: 0; background: #0b0b0d; color: #e8e6e3;
-         font: 16px/1.6 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
-  header { padding: 20px 28px; border-bottom: 1px solid #1d1d22; display: flex;
-           justify-content: space-between; align-items: center; }
-  nav a { color: #a1a1aa; text-decoration: none; margin-left: 18px; font-size: 14px; }
-  nav a:hover { color: #e8e6e3; }
-  main { max-width: 900px; margin: 0 auto; padding: 72px 28px 90px; }
-  h1 { font-size: 46px; line-height: 1.05; letter-spacing: -.025em; margin: 0 0 14px; }
-  h1 span { color: #9b8cff; }
-  p.lead { color: #a1a1aa; font-size: 18.5px; max-width: 620px; margin: 0 0 34px; }
-  .cta { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 56px; }
-  .btn { border-radius: 10px; padding: 12px 18px; font-weight: 600; text-decoration: none;
-         font-size: 15px; }
-  .btn.primary { background: #9b8cff; color: #0b0b0d; }
-  .btn.ghost { border: 1px solid #33333d; color: #e8e6e3; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 16px; }
-  .box { border: 1px solid #22222a; border-radius: 12px; padding: 18px; background: #101014; }
-  .box b { display: block; margin-bottom: 4px; font-size: 15px; }
-  .box small { color: #a1a1aa; font-size: 14px; }
-  pre { background: #0e0e12; border: 1px solid #22222a; border-radius: 10px; padding: 16px;
-        overflow-x: auto; font-size: 13.5px; margin-top: 40px; }
-  footer { color: #6b6b75; font-size: 13px; text-align: center; padding: 0 28px 40px; }
+  :root{
+    --bg:#ffffff; --fg:#000000; --muted:#475569; --line:#000000;
+    --soft:#F1F5FD; --accent:#2563EB; --ink:#0F172A;
+    --f-head:"Space Grotesk",system-ui,sans-serif;
+    --f-body:"DM Sans",system-ui,sans-serif;
+  }
+  *{box-sizing:border-box}
+  html{-webkit-text-size-adjust:100%}
+  body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--f-body);font-size:17px;line-height:1.55}
+  a{color:inherit}
+  .wrap{max-width:1180px;margin:0 auto;padding:0 28px}
+
+  /* top bar */
+  header{border-bottom:1.5px solid var(--line)}
+  .bar{display:flex;align-items:center;justify-content:space-between;height:72px}
+  .brand{font-family:var(--f-head);font-weight:700;font-size:21px;letter-spacing:-.01em;text-decoration:none}
+  nav{display:flex;gap:2px}
+  nav a{font-family:var(--f-head);font-weight:500;font-size:15px;text-decoration:none;
+        padding:10px 14px;border-radius:0;border:1.5px solid transparent;transition:background .2s,border-color .2s}
+  nav a:hover{background:var(--soft);border-color:var(--line)}
+  a:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+  /* hero */
+  .hero{display:grid;grid-template-columns:1.15fr .85fr;gap:56px;align-items:end;
+        padding:88px 0 72px;border-bottom:1.5px solid var(--line)}
+  h1{font-family:var(--f-head);font-size:clamp(42px,5.6vw,76px);line-height:.98;
+     letter-spacing:-.03em;font-weight:700;margin:0 0 22px}
+  .lead{font-size:19.5px;color:var(--muted);max-width:33em;margin:0 0 34px}
+  .actions{display:flex;gap:12px;flex-wrap:wrap}
+  .btn{font-family:var(--f-head);font-weight:600;font-size:15.5px;text-decoration:none;
+       padding:14px 22px;border:1.5px solid var(--line);border-radius:0;transition:background .2s,color .2s}
+  .btn.solid{background:var(--line);color:#fff}
+  .btn.solid:hover{background:var(--accent);border-color:var(--accent)}
+  .btn.ghost:hover{background:var(--soft)}
+  .term{border:1.5px solid var(--line);background:var(--ink);color:#E8E6E3;padding:22px 22px 26px;
+        font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13.5px;line-height:1.7;overflow-x:auto}
+  .term b{color:#fff;font-weight:600}
+  .term i{color:#94A3B8;font-style:normal}
+  .term .c{color:#7C3AED}
+
+  /* features */
+  section{padding:72px 0}
+  .kicker{font-family:var(--f-head);font-size:13px;font-weight:600;letter-spacing:.14em;
+          text-transform:uppercase;color:var(--muted);margin:0 0 12px}
+  h2{font-family:var(--f-head);font-size:clamp(28px,3.2vw,40px);line-height:1.05;
+     letter-spacing:-.02em;margin:0 0 44px;font-weight:700}
+  .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:0;border-top:1.5px solid var(--line)}
+  .cell{padding:26px 22px 30px;border-right:1.5px solid var(--line);border-bottom:1.5px solid var(--line)}
+  .cell:first-child{padding-left:0}
+  .cell:last-child{border-right:0}
+  .num{font-family:var(--f-head);font-size:13px;font-weight:600;color:var(--accent);margin-bottom:26px}
+  .cell h3{font-family:var(--f-head);font-size:18.5px;margin:0 0 8px;letter-spacing:-.01em}
+  .cell p{margin:0;font-size:15px;color:var(--muted)}
+
+  /* quick start */
+  .two{display:grid;grid-template-columns:1fr 1fr;gap:56px;align-items:start}
+  .two p{color:var(--muted);font-size:16.5px;margin:0 0 18px}
+  .list{margin:0;padding:0;list-style:none;border-top:1.5px solid var(--line)}
+  .list li{border-bottom:1.5px solid var(--line);padding:14px 0;font-size:15.5px;display:flex;justify-content:space-between;gap:16px}
+  .list span{color:var(--muted)}
+
+  footer{border-top:1.5px solid var(--line);padding:26px 0 40px}
+  footer .bar{height:auto;display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;
+              font-size:14px;color:var(--muted)}
+
+  @media (max-width:900px){
+    .hero{grid-template-columns:1fr;gap:36px;padding:56px 0 48px}
+    .grid{grid-template-columns:1fr 1fr}
+    .cell{padding:22px 16px 26px;border-right:1.5px solid var(--line)}
+    .cell:first-child{padding-left:16px}
+    .cell:nth-child(2n){border-right:0}
+    .two{grid-template-columns:1fr;gap:32px}
+    section{padding:52px 0}
+  }
+  @media (max-width:520px){
+    .grid{grid-template-columns:1fr}
+    .cell{border-right:0!important;padding-left:0}
+    .cell:first-child{padding-left:0}
+    nav a{padding:8px 9px;font-size:14px}
+  }
+  @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
 <body>
+
 <header>
-  <b>FuraxOS</b>
-  <nav>
-    <a href="pro.html">Pro</a>
-    <a href="https://github.com/furaxdev/FuraxOS/releases">Releases</a>
-    <a href="https://github.com/furaxdev/FuraxOS">GitHub</a>
-  </nav>
+  <div class="wrap bar">
+    <a class="brand" href="./">FuraxOS</a>
+    <nav aria-label="Navigation principale">
+      <a href="pro.html">Pro</a>
+      <a href="https://github.com/furaxdev/FuraxOS/releases">Releases</a>
+      <a href="https://github.com/furaxdev/FuraxOS">GitHub</a>
+    </nav>
+  </div>
 </header>
+
 <main>
-  <h1>Le système <span>simple</span> pour VPS.</h1>
-  <p class="lead">Noyau Linux 6.12, 405 commandes natives, configuration dans un seul fichier,
-     mises à jour atomiques avec retour arrière automatique.</p>
+  <div class="wrap">
+    <div class="hero">
+      <div>
+        <h1>Le système<br>simple<br>pour VPS.</h1>
+        <p class="lead">Noyau Linux 6.12, 405 commandes natives, un seul fichier de configuration,
+        mises à jour atomiques avec retour arrière automatique.</p>
+        <div class="actions">
+          <a class="btn solid" href="https://github.com/furaxdev/FuraxOS/releases/tag/v0.7">Télécharger l'ISO</a>
+          <a class="btn ghost" href="pro.html">FuraxOS Pro</a>
+        </div>
+      </div>
+      <pre class="term" aria-label="Exemple de session"><b># booter en VM</b>
+<i>$</i> qemu-system-x86_64 -m 256 -cdrom furaxos-0.7-x86_64.iso
 
-  <div class="cta">
-    <a class="btn primary" href="https://github.com/furaxdev/FuraxOS/releases/tag/v0.7">Télécharger l'ISO</a>
-    <a class="btn ghost" href="pro.html">FuraxOS Pro</a>
+<i>$</i> osctl status
+<span class="c">FuraxOS 0.7</span> · slot A · essais 0/2
+
+<i>$</i> osctl apply
+  sysctls durcis (4 valeur(s))
+  ssh: dropbear actif (-w, root interdit)
+  firewall: ports tcp { 22 } ouverts
+
+<i>$</i> osctl info
+  Version    0.7
+  Codename   Kepler
+  Slot       A</pre>
+    </div>
   </div>
 
-  <div class="grid">
-    <div class="box"><b>Slots A/B</b><small>Mise à jour dans le slot inactif, rollback auto si le boot échoue.</small></div>
-    <div class="box"><b>Un seul fichier</b><small><code>/etc/system.yaml</code> : hostname, utilisateurs, ssh, firewall, services.</small></div>
-    <div class="box"><b>Paquets .fpkg</b><small>Installation, conversion .deb/Arch, dépôt communautaire.</small></div>
-    <div class="box"><b>Sécurité</b><small>Pro (durcissement), antivirus avec quarantaine, services critiques surveillés.</small></div>
+  <div class="wrap">
+    <section aria-labelledby="f-t">
+      <p class="kicker">Ce qu'il fait</p>
+      <h2 id="f-t">Quatre idées. Zéro esbroufe.</h2>
+      <div class="grid">
+        <div class="cell"><div class="num">01</div><h3>Slots A/B</h3>
+          <p>Mise à jour dans le slot inactif. Si le boot échoue, retour arrière automatique.</p></div>
+        <div class="cell"><div class="num">02</div><h3>Un seul fichier</h3>
+          <p><code>/etc/system.yaml</code> : nom d'hôte, utilisateurs, ssh, pare-feu, services.</p></div>
+        <div class="cell"><div class="num">03</div><h3>Paquets .fpkg</h3>
+          <p>Installer, mettre à jour, convertir depuis .deb ou Arch. Dépôt communautaire.</p></div>
+        <div class="cell"><div class="num">04</div><h3>Sécurité</h3>
+          <p>Pro (durcissement), antivirus avec quarantaine, services critiques surveillés.</p></div>
+      </div>
+    </section>
+
+    <section aria-labelledby="s-t">
+      <div class="two">
+        <div>
+          <p class="kicker">Démarrage</p>
+          <h2 id="s-t">Trois commandes et c'est en route.</h2>
+          <p>L'ISO est hybride : elle boote en BIOS comme en UEFI, depuis une clé USB ou en VM.
+             Le premier boot crée le disque, le slot A et applique la configuration.</p>
+          <ul class="list">
+            <li>Taille de l'ISO <span>18,9 Mo</span></li>
+            <li>Noyau <span>Linux 6.12</span></li>
+            <li>Commandes <span>405</span></li>
+            <li>Version courante <span>0.7 « Kepler »</span></li>
+          </ul>
+        </div>
+        <pre class="term" aria-label="Commandes de démarrage"><b># 1. télécharger</b>
+<i>$</i> wget https://github.com/furaxdev/FuraxOS/releases/download/v0.7/furaxos-0.7-x86_64.iso
+
+<b># 2. booter</b>
+<i>$</i> qemu-system-x86_64 -m 256 -cdrom furaxos-0.7-x86_64.iso
+
+<b># 3. configurer</b>
+<i>$</i> osctl apply
+<i>$</i> osctl services
+<i>$</i> osctl info</pre>
+      </div>
+    </section>
   </div>
-
-  <pre># booter en VM
-qemu-system-x86_64 -m 256 -cdrom furaxos-0.7-x86_64.iso
-
-# se connecter / configurer
-osctl status
-osctl apply
-osctl info</pre>
 </main>
-<footer>FuraxOS — releases et docs publiques · code source privé</footer>
+
+<footer>
+  <div class="wrap bar">
+    <span>FuraxOS — releases et documentation publiques.</span>
+    <span><a href="https://github.com/furaxdev/FuraxOS/releases">Releases</a> · <a href="pro.html">Pro</a> · <a href="https://github.com/furaxdev/fpkg-repo">Paquets</a></span>
+  </div>
+</footer>
+
 </body>
 </html>

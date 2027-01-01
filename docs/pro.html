@@ -4,80 +4,148 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>FuraxOS Pro</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
-  :root { color-scheme: dark; }
-  * { box-sizing: border-box; }
-  body { margin: 0; background: #0b0b0d; color: #e8e6e3;
-         font: 16px/1.55 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
-  header { padding: 22px 28px; border-bottom: 1px solid #1d1d22; display: flex;
-           justify-content: space-between; align-items: center; }
-  header b { letter-spacing: .02em; }
-  header a { color: #9b8cff; text-decoration: none; font-size: 14px; }
-  main { max-width: 920px; margin: 0 auto; padding: 56px 28px 80px; }
-  h1 { font-size: 40px; line-height: 1.1; margin: 0 0 10px; letter-spacing: -.02em; }
-  p.lead { color: #a1a1aa; font-size: 18px; margin: 0 0 40px; max-width: 640px; }
-  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 18px; }
-  .card { border: 1px solid #22222a; border-radius: 14px; padding: 22px; background: #101014; }
-  .card h2 { margin: 0 0 6px; font-size: 18px; }
-  .price { font-size: 30px; font-weight: 700; margin: 8px 0 14px; }
-  .price small { font-size: 14px; font-weight: 400; color: #a1a1aa; }
-  ul { margin: 0 0 18px; padding-left: 18px; color: #c8c8cf; font-size: 14.5px; }
-  li { margin: 4px 0; }
-  .btn { display: inline-block; border-radius: 10px; padding: 11px 16px; font-weight: 600;
-         text-decoration: none; font-size: 15px; }
-  .btn.primary { background: #9b8cff; color: #0b0b0d; }
-  .btn.ghost { border: 1px solid #33333d; color: #e8e6e3; }
-  pre { background: #0e0e12; border: 1px solid #22222a; border-radius: 10px; padding: 14px;
-        overflow-x: auto; font-size: 13.5px; }
-  footer { color: #6b6b75; font-size: 13px; padding: 0 28px 40px; text-align: center; }
+  :root{
+    --bg:#ffffff; --fg:#000000; --muted:#475569; --line:#000000;
+    --soft:#F1F5FD; --accent:#2563EB; --ink:#0F172A;
+    --f-head:"Space Grotesk",system-ui,sans-serif;
+    --f-body:"DM Sans",system-ui,sans-serif;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--f-body);font-size:17px;line-height:1.55}
+  a{color:inherit}
+  .wrap{max-width:1180px;margin:0 auto;padding:0 28px}
+  header{border-bottom:1.5px solid var(--line)}
+  .bar{display:flex;align-items:center;justify-content:space-between;height:72px}
+  .brand{font-family:var(--f-head);font-weight:700;font-size:21px;letter-spacing:-.01em;text-decoration:none}
+  nav{display:flex;gap:2px}
+  nav a{font-family:var(--f-head);font-weight:500;font-size:15px;text-decoration:none;
+        padding:10px 14px;border:1.5px solid transparent;transition:background .2s,border-color .2s}
+  nav a:hover{background:var(--soft);border-color:var(--line)}
+  a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+  .head{padding:78px 0 58px;border-bottom:1.5px solid var(--line)}
+  .kicker{font-family:var(--f-head);font-size:13px;font-weight:600;letter-spacing:.14em;
+          text-transform:uppercase;color:var(--muted);margin:0 0 12px}
+  h1{font-family:var(--f-head);font-size:clamp(40px,5.2vw,68px);line-height:1;letter-spacing:-.03em;
+     margin:0 0 18px;font-weight:700}
+  .lead{color:var(--muted);font-size:19px;max-width:34em;margin:0}
+
+  .plans{display:grid;grid-template-columns:1fr 1fr;border-bottom:1.5px solid var(--line)}
+  .plan{padding:40px 34px 44px;border-right:1.5px solid var(--line)}
+  .plan:first-child{padding-left:0}
+  .plan:last-child{border-right:0;padding-right:0}
+  .plan h2{font-family:var(--f-head);font-size:21px;letter-spacing:-.01em;margin:0 0 18px}
+  .price{font-family:var(--f-head);font-size:44px;font-weight:700;line-height:1;letter-spacing:-.03em;margin-bottom:6px}
+  .price small{font-family:var(--f-body);font-size:15px;font-weight:400;color:var(--muted);letter-spacing:0}
+  .plan ul{list-style:none;margin:26px 0 30px;padding:0;border-top:1.5px solid var(--line)}
+  .plan li{border-bottom:1.5px solid var(--line);padding:12px 0;font-size:15.5px}
+  .plan li::before{content:"— ";color:var(--accent)}
+  .btn{display:inline-block;font-family:var(--f-head);font-weight:600;font-size:15.5px;text-decoration:none;
+       padding:14px 22px;border:1.5px solid var(--line);transition:background .2s,color .2s}
+  .btn.solid{background:var(--line);color:#fff}
+  .btn.solid:hover{background:var(--accent);border-color:var(--accent)}
+  .btn.ghost:hover{background:var(--soft)}
+
+  section{padding:68px 0}
+  h2.sub{font-family:var(--f-head);font-size:clamp(26px,3vw,36px);letter-spacing:-.02em;
+         margin:0 0 26px;font-weight:700}
+  pre{border:1.5px solid var(--line);background:var(--ink);color:#E8E6E3;padding:22px;
+      font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13.5px;
+      line-height:1.7;overflow-x:auto;margin:0 0 18px}
+  pre i{color:#94A3B8;font-style:normal}
+  pre b{color:#fff;font-weight:600}
+  p.note{color:var(--muted);font-size:15.5px;max-width:46em;margin:0}
+  code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.92em;background:var(--soft);padding:1px 5px}
+
+  footer{border-top:1.5px solid var(--line);padding:26px 0 40px;color:var(--muted);font-size:14px}
+  footer .bar{height:auto;justify-content:space-between;gap:16px;flex-wrap:wrap}
+
+  @media (max-width:860px){
+    .plans{grid-template-columns:1fr}
+    .plan{padding:32px 0;border-right:0;border-bottom:1.5px solid var(--line)}
+    .plan:last-child{border-bottom:0}
+    .head{padding:52px 0 40px}
+    section{padding:48px 0}
+  }
+  @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
 <body>
+
 <header>
-  <b>FuraxOS&nbsp;Pro</b>
-  <a href="https://github.com/furaxdev/FuraxOS">GitHub ↗</a>
+  <div class="wrap bar">
+    <a class="brand" href="./">FuraxOS</a>
+    <nav aria-label="Navigation principale">
+      <a href="pro.html" aria-current="page">Pro</a>
+      <a href="https://github.com/furaxdev/FuraxOS/releases">Releases</a>
+      <a href="https://github.com/furaxdev/FuraxOS">GitHub</a>
+    </nav>
+  </div>
 </header>
+
 <main>
-  <h1>FuraxOS Pro</h1>
-  <p class="lead">Le profil de sécurité renforcé de FuraxOS : 11 réglages de durcissement
-     noyau, antivirus avec quarantaine, mises à jour atomiques avec rollback.
-     Une clé suffit.</p>
-
-  <div class="cards">
-    <div class="card">
-      <h2>Free Personal Token</h2>
-      <div class="price">Gratuit <small>· perso · 5 machines</small></div>
-      <ul>
-        <li>durcissement complet (sysctls <code>99-pro.conf</code>)</li>
-        <li>antivirus <code>osctl av</code> + surveillance</li>
-        <li>slots A/B avec rollback automatique</li>
-        <li>clé sans expiration</li>
-      </ul>
-      <a class="btn primary" href="#get">Obtenir une clé</a>
-    </div>
-
-    <div class="card">
-      <h2>FuraxOS Pro</h2>
-      <div class="price">Payant <small>· par machine / an</small></div>
-      <ul>
-        <li>machines illimitées</li>
-        <li>canal de mises à jour étendu</li>
-        <li>support prioritaire</li>
-      </ul>
-      <a class="btn ghost" href="#get">Acheter</a>
+  <div class="wrap">
+    <div class="head">
+      <p class="kicker">FuraxOS Pro</p>
+      <h1>Une clé.<br>Tout le durcissement.</h1>
+      <p class="lead">Le profil de sécurité renforcé de FuraxOS : 11 réglages noyau,
+      antivirus avec quarantaine, mises à jour atomiques avec retour arrière.</p>
     </div>
   </div>
 
-  <h2 id="get" style="margin-top:46px;font-size:20px">Attacher la clé</h2>
-  <pre>sudo osctl pro attach FX1-XXXX-XXXX-XXXX
-osctl pro status
-# FuraxOS Pro : attaché — clé FX1-****-****-4EEB</pre>
+  <div class="wrap">
+    <div class="plans">
+      <div class="plan">
+        <h2>Free Personal Token</h2>
+        <div class="price">0 € <small>· perso · 5 machines · sans expiration</small></div>
+        <ul>
+          <li>durcissement complet (sysctls <code>99-pro.conf</code>)</li>
+          <li>antivirus <code>osctl av</code> + surveillance</li>
+          <li>slots A/B avec rollback automatique</li>
+          <li>clé vérifiée hors ligne</li>
+        </ul>
+        <a class="btn solid" href="#attacher">Obtenir une clé</a>
+      </div>
+      <div class="plan">
+        <h2>FuraxOS Pro</h2>
+        <div class="price">Payant <small>· par machine / an</small></div>
+        <ul>
+          <li>machines illimitées</li>
+          <li>canal de mises à jour étendu</li>
+          <li>support prioritaire</li>
+          <li>facturation simple</li>
+        </ul>
+        <a class="btn ghost" href="#attacher">Acheter</a>
+      </div>
+    </div>
+  </div>
 
-  <p style="color:#a1a1aa;font-size:14px">
-    La clé est vérifiée hors ligne (format + checksum) puis enregistrée dans
-    <code>/etc/osctl/pro.conf</code>. Sans clé, <code>osctl pro attach</code> affiche la marche à suivre.
-  </p>
+  <div class="wrap">
+    <section id="attacher" aria-labelledby="att">
+      <h2 class="sub" id="att">Attacher la clé</h2>
+      <pre aria-label="Commandes d'attachement"><i>$</i> sudo osctl pro attach FX1-XXXX-XXXX-XXXX
+osctl: FuraxOS Pro attaché — clé FX1-****-****-4EEB
+osctl:   11 réglage(s) durcis + /etc/sysctl.d/99-pro.conf
+
+<i>$</i> osctl pro status
+osctl: FuraxOS Pro : attaché — clé FX1-****-****-4EEB</pre>
+      <p class="note">Sans clé, <code>osctl pro attach</code> rappelle simplement la marche à suivre.
+      La clé est vérifiée hors ligne (format <code>FX1-XXXX-XXXX-CCCC</code> + checksum) puis
+      enregistrée dans <code>/etc/osctl/pro.conf</code>. <code>osctl pro detach</code> la retire.</p>
+    </section>
+  </div>
 </main>
-<footer>FuraxOS — le système. Code source privé · releases publiques sur GitHub.</footer>
+
+<footer>
+  <div class="wrap bar">
+    <span>FuraxOS — releases et documentation publiques.</span>
+    <span><a href="./">Accueil</a> · <a href="https://github.com/furaxdev/FuraxOS/releases">Releases</a></span>
+  </div>
+</footer>
+
 </body>
 </html>
