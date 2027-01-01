@@ -97,39 +97,43 @@
 <script src="../auth.js"></script>
 <script>
 (function(){
-  const u = FuraxAuth.current();
-  if (!u) { location.replace('../login/'); return; }
-
   const mask = k => k ? k.replace(/^FX1-....-....-/,'FX1-****-****-') : '—';
   const fmt = d => new Date(d).toLocaleDateString('fr-FR', {year:'numeric',month:'short',day:'numeric'});
+  let user = null;
 
   function render() {
-    const cur = FuraxAuth.current();
-    document.getElementById('hello').textContent = 'Bonjour, ' + cur.name.split(' ')[0] + '.';
-    document.getElementById('who').textContent = cur.email + ' · inscrit le ' + fmt(cur.createdAt);
-    document.getElementById('plan').textContent = cur.proKey ? 'Pro' : 'Free';
-    document.getElementById('key').textContent = mask(cur.proKey);
-    document.getElementById('nmach').textContent = cur.machines.length;
-    document.getElementById('machines').innerHTML = cur.machines.map(m =>
+    document.getElementById('hello').textContent = 'Bonjour, ' + user.name.split(' ')[0] + '.';
+    document.getElementById('who').textContent = user.email + ' · inscrit le ' + fmt(user.createdAt);
+    document.getElementById('plan').textContent = user.proKey ? 'Pro' : 'Free';
+    document.getElementById('key').textContent = mask(user.proKey);
+    document.getElementById('nmach').textContent = user.machines.length;
+    document.getElementById('machines').innerHTML = user.machines.map(m =>
       `<tr><td>${m.name}</td><td>${m.os}</td><td><span class="pill">${m.slot}</span></td><td>${fmt(m.last)}</td></tr>`
     ).join('');
   }
-  render();
+
+  (async () => {
+    try { user = await FuraxAuth.me(); } catch (e) { user = null; }
+    if (!user) { location.replace('../login/'); return; }
+    render();
+  })();
 
   document.getElementById('kf').addEventListener('submit', async (e) => {
     e.preventDefault();
     const out = document.getElementById('kout');
     out.className = 'out'; out.textContent = '…';
-    const res = await FuraxAuth.checkProKey(document.getElementById('k').value);
-    if (!res.ok) { out.className = 'out err'; out.textContent = 'Clé refusée : ' + res.reason; return; }
-    await FuraxAuth.update(u => { u.proKey = res.key; u.plan = 'pro'; });
-    out.className = 'out ok'; out.textContent = 'Clé acceptée et attachée au compte.';
-    document.getElementById('k').value = '';
-    render();
+    try {
+      user = await FuraxAuth.attachPro(document.getElementById('k').value);
+      out.className = 'out ok'; out.textContent = 'Clé acceptée et attachée au compte.';
+      document.getElementById('k').value = '';
+      render();
+    } catch (err) {
+      out.className = 'out err'; out.textContent = err.message;
+    }
   });
 
-  document.getElementById('logout').addEventListener('click', (e) => {
-    e.preventDefault(); FuraxAuth.logout(); location.href = '../login/';
+  document.getElementById('logout').addEventListener('click', async (e) => {
+    e.preventDefault(); await FuraxAuth.logout(); location.href = '../login/';
   });
 })();
 </script>
