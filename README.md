@@ -43,3 +43,13 @@ Voir [`CHANGELOG.md`](CHANGELOG.md) — la version courante est **0.6 « Kepler 
 
 - Paquets communautaires `.fpkg` : https://github.com/furaxdev/fpkg-repo
 - Code source : privé (sur demande)
+
+## Déploiement du site (Render)
+
+Le site (`docs/`) est un site statique déployable sur Render via le blueprint `render.yaml` :
+
+1. render.com → **Sign in with GitHub**
+2. **New +** → **Blueprint** → choisir le dépôt `furaxdev/FuraxOS` → **Apply**
+3. Render crée le service `furaxos` (static, publish path `./docs`) → URL `https://furaxos.onrender.com`
+
+Les routes `/pro`, `/login`, `/signup`, `/dashboard` sont réécrites vers leurs `index.html`.

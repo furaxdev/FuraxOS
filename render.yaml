@@ -1,0 +1,29 @@
+services:
+  - type: web
+    name: furaxos
+    runtime: static
+    repo: https://github.com/furaxdev/FuraxOS
+    branch: main
+    buildCommand: ""
+    staticPublishPath: ./docs
+    pullRequestPreviewsEnabled: false
+    headers:
+      - path: /*
+        name: X-Frame-Options
+        value: DENY
+      - path: /*
+        name: Referrer-Policy
+        value: strict-origin-when-cross-origin
+    routes:
+      - type: rewrite
+        source: /pro
+        destination: /pro/index.html
+      - type: rewrite
+        source: /login
+        destination: /login/index.html
+      - type: rewrite
+        source: /signup
+        destination: /signup/index.html
+      - type: rewrite
+        source: /dashboard
+        destination: /dashboard/index.html
