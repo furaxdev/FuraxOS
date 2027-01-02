@@ -1,0 +1,21 @@
+hostname: mon-vps
+users:
+  - name: osctl
+    ssh_keys:
+      - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... osctl@pc
+firewall:
+  ports: [22, 80, 443]
+services:
+  - name: site
+    exec: busybox httpd -f -p 8080 -h /data/site
+    restart: always
+    # critical: true   # si ce service meurt -> kernel panic (systeme considere en panne)
+backups:
+  - path: /data
+    to: /data/backups
+    every: 1d
+    keep: 7
+updates:
+  channel: stable
+  auto: true
+  window: "03:00-05:00"

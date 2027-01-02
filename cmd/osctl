@@ -8,7 +8,7 @@ ver_of() { # $1 = fichier os-release -> version
 }
 set -u
 
-VERSION="0.7"
+VERSION="0.8"
 ART="  ███████╗██╗   ██╗██████╗  █████╗ ██╗   ██╗ ██████╗ ███████╗
   ██╔════╝██║   ██║██╔══██╗██╔══██╗╚██╗ ██╔╝██╔═══██╗██╔════╝
   █████╗  ██║   ██║██████╔╝███████║ ╚████╔╝ ██║   ██║███████╗
@@ -565,7 +565,7 @@ conf_dump() {
     if ((c == "\"" && d == "\"") || (c == "\047" && d == "\047")) s = substr(s, 2, length(s) - 2)
     return s
   }
-  BEGIN { sect = ""; cur = ""; svc = "" }
+  BEGIN { sect = ""; cur = ""; svc = ""; bkn = "" }
   {
     line = $0; sub(/\r$/, "", line)
     if (line ~ /^[ \t]*$/ || line ~ /^[ \t]*#/) next
@@ -608,6 +608,27 @@ conf_dump() {
       } else if (t ~ /^critical:/) {
         v = unq(trim(substr(t, index(t, ":") + 1)))
         if (svc != "") print "SVCCRIT\t" svc "\t" v
+      }
+      next
+    }
+    if (sect == "backups") {
+      if (t ~ /^-/) {
+        item = trim(substr(t, 2))
+        if (item ~ /^name:/) {
+          bkn = unq(trim(substr(item, index(item, ":") + 1)))
+          if (bkn != "") print "BK\t" bkn
+        }
+      } else if (t ~ /^path:/)   { v = unq(trim(substr(t, index(t, ":") + 1))); if (bkn != "") print "BKPATH\t" bkn "\t" v }
+      else if (t ~ /^dest:/)     { v = unq(trim(substr(t, index(t, ":") + 1))); if (bkn != "") print "BKDEST\t" bkn "\t" v }
+      else if (t ~ /^every:/)    { v = unq(trim(substr(t, index(t, ":") + 1))); if (bkn != "") print "BKEVERY\t" bkn "\t" v }
+      else if (t ~ /^keep:/)     { v = unq(trim(substr(t, index(t, ":") + 1))); if (bkn != "") print "BKEEP\t" bkn "\t" v }
+      next
+    }
+    if (sect == "monitor") {
+      if (t ~ /^[a-z_]+:/) {
+        k = t; sub(/:.*/, "", k)
+        v = unq(trim(substr(t, index(t, ":") + 1)))
+        print "MON\t" k "\t" v
       }
       next
     }
@@ -1136,6 +1157,129 @@ cmd_av() {
   esac
 }
 
+
+# --- backups déclaratifs (v0.8) --------------------------------------------
+BKDIR="/var/lib/osctl/backups"
+BKSTATE="$BKDIR/state"
+
+bk_secs() { # 30m / 1h / 1d -> secondes
+  case "$1" in
+    *d) echo $(( ${1%d} * 86400 )) ;;
+    *h) echo $(( ${1%h} * 3600 )) ;;
+    *m) echo $(( ${1%m} * 60 )) ;;
+    *s) echo $(( ${1%s} )) ;;
+    ''|*[!0-9]*) echo 0 ;;
+    *) echo "$1" ;;
+  esac
+}
+
+bk_decl() { # name<TAB>path<TAB>dest<TAB>every<TAB>keep
+  conf_dump "${CONF:-/etc/system.yaml}" 2>/dev/null | awk -F'\t' '
+    $1 == "BK"      { n = $2; if (!(n in seen)) { seen[n] = 1; order[++k] = n }; p[n] = ""; d[n] = ""; e[n] = ""; kp[n] = "" }
+    $1 == "BKPATH"  { p[$2] = $3 }
+    $1 == "BKDEST"  { d[$2] = $3 }
+    $1 == "BKEVERY" { e[$2] = $3 }
+    $1 == "BKEEP"   { kp[$2] = $3 }
+    END { for (i = 1; i <= k; i++) { n = order[i]; printf "%s\t%s\t%s\t%s\t%s\n", n, p[n], d[n], e[n], kp[n] } }'
+}
+
+bk_run_one() { # name path dest keep
+  _n="$1"; _p="$2"; _d="$3"; _k="${4:-3}"
+  [ -d "$_p" ] || { say "backup $_n: chemin introuvable: $_p"; return 1; }
+  mkdir -p "$_d" 2>/dev/null || { say "backup $_n: dest non inscriptible: $_d"; return 1; }
+  _stamp=$(date +%Y%m%d-%H%M%S)
+  _f="$_d/$_n-$_stamp.tar.gz"
+  _parent=$(dirname "$_p"); _base=$(basename "$_p")
+  tar -czf "$_f" -C "$_parent" "$_base" 2>/dev/null || { say "backup $_n: tar a echoue"; return 1; }
+  # retention : garde les N plus recents
+  _list=$(ls -1t "$_d/$_n-"*.tar.gz 2>/dev/null | tail -n +$((_k + 1)))
+  _old=0
+  for _o in $_list; do rm -f "$_o"; _old=$((_old + 1)); done
+  _sz=$(wc -c < "$_f" 2>/dev/null | tr -d ' ')
+  say "backup $_n: $_f ($(( _sz / 1024 )) Ko), $_old ancien(s) supprime(s)"
+  return 0
+}
+
+cmd_backup() {
+  case "${1:-list}" in
+    run)
+      shift; _only="${1:-}"
+      TAB=$(printf '\t')
+      _decl=$(bk_decl)
+      [ -n "$_decl" ] || { say "aucun backup déclaré (section backups: dans $CONF)"; return 0; }
+      while IFS="$TAB" read -r _n _p _d _e _k; do
+        [ -n "$_n" ] || continue
+        [ -z "$_only" ] || [ "$_only" = "$_n" ] || continue
+        [ -n "$_p" ] && [ -n "$_d" ] || { say "backup $_n: path/dest manquant"; continue; }
+        bk_run_one "$_n" "$_p" "$_d" "${_k:-3}"
+        mkdir -p "$BKDIR"; printf '%s %s\n' "$_n" "$(date +%s)" >> "$BKSTATE"
+      done <<EOF
+$_decl
+EOF
+      return 0 ;;
+    tick)
+      # lancé par rcS : ne fait rien sauf si l'intervalle est écoulé
+      TAB=$(printf '\t')
+      _decl=$(bk_decl)
+      [ -n "$_decl" ] || return 0
+      mkdir -p "$BKDIR"
+      while IFS="$TAB" read -r _n _p _d _e _k; do
+        [ -n "$_n" ] || continue
+        _every=$(bk_secs "${_e:-1h}")
+        # -1 pour ne pas relancer deux fois de suite si le test a tourné juste avant
+        _last=$(awk -v n="$_n" '$1 == n { t = $2 } END { print t + 0 }' "$BKSTATE" 2>/dev/null)
+        _now=$(date +%s)
+        [ $((_now - _last)) -ge "$_every" ] || continue
+        bk_run_one "$_n" "$_p" "$_d" "${_k:-3}"
+        printf '%s %s\n' "$_n" "$_now" >> "$BKSTATE"
+      done <<EOF
+$_decl
+EOF
+      return 0 ;;
+    list)
+      TAB=$(printf '\t')
+      _decl=$(bk_decl)
+      [ -n "$_decl" ] || { say "aucun backup déclaré"; return 0; }
+      printf '%-14s %-20s %-20s %-8s %s\n' NOM SOURCE DEST EVERY KEEP
+      while IFS="$TAB" read -r _n _p _d _e _k; do
+        [ -n "$_n" ] && printf '%-14s %-20s %-20s %-8s %s\n' "$_n" "$_p" "$_d" "${_e:-1h}" "${_k:-3}"
+      done <<EOF
+$_decl
+EOF
+      return 0 ;;
+    -h|--help) say "usage: osctl backup run [nom] | tick | list" ; return 0 ;;
+    *) die "usage: osctl backup run [nom] | tick | list" ;;
+  esac
+}
+
+# --- moniteur (v0.8) -------------------------------------------------------
+MON_WARN=0
+
+cmd_monitor() {
+  # seuils déclarés dans monitor: (disk_min_pct, mem_min_mb)
+  _disk_min=$(conf_dump "${CONF:-/etc/system.yaml}" 2>/dev/null | awk -F'\t' '$1 == "MON" && $2 == "disk_min_pct" { print $3 }')
+  _mem_min=$(conf_dump "${CONF:-/etc/system.yaml}" 2>/dev/null | awk -F'\t' '$1 == "MON" && $2 == "mem_min_mb" { print $3 }')
+  _disk_min=${_disk_min:-10}; _mem_min=${_mem_min:-32}
+  MON_WARN=0
+
+  _use=$(df / 2>/dev/null | awk 'NR == 2 { gsub("%", "", $5); print $5 }')
+  if [ -n "$_use" ] && [ "$_use" -gt $((100 - _disk_min)) ]; then
+    say "monitor: disque racine utilisé à $_use% (< ${_disk_min}% libre)"; MON_WARN=1
+  fi
+  _avail=$(awk '/^MemAvailable:/ { print int($2 / 1024) }' /proc/meminfo 2>/dev/null)
+  if [ -n "$_avail" ] && [ "$_avail" -lt "$_mem_min" ]; then
+    say "monitor: mémoire disponible $_avail Mo (< ${_mem_min} Mo)"; MON_WARN=1
+  fi
+  # services déclarés non actifs
+  for _f in /var/lib/osctl/services/*.cmd; do
+    [ -f "$_f" ] || continue
+    _n=$(basename "$_f" .cmd)
+    [ -n "$(svc_pid "$_n")" ] || { say "monitor: service $_n arrêté"; MON_WARN=1; }
+  done
+  [ "$MON_WARN" = 0 ] && say "monitor: OK (disque ${_use:-?}% utilisé, RAM dispo ${_avail:-?} Mo)"
+  return 0
+}
+
 usage() {
   cat <<EOF
 osctl $VERSION — le contrôle de FuraxOS
@@ -1153,6 +1297,8 @@ Usage: osctl <commande> [options]
   diff                   montre ce qui changerait (apply --dry-run)
   pro attach <clé> | detach | status   FuraxOS Pro (clé requise, durcissement renforcé)
   av scan [dirs] | status | update | quarantine | watch   antivirus
+  backup run [nom] | tick | list   sauvegardes déclarées (tar.gz + rétention)
+  monitor                contrôle disque / RAM / services
   services [--restart|--stop <nom>]  services déclarés (actif/arrêté, pid, commande)
                              un service avec `critical: true` qui meurt = kernel panic
   info                   fiche du système (version, codename, noyau, uptime, slot, paquets)
@@ -1181,6 +1327,8 @@ case "${1:-}" in
   services|svc) shift; cmd_services "$@" ;;
   pro)     shift; cmd_pro "$@" ;;
   av)      shift; cmd_av "$@" ;;
+  backup|backups) shift; cmd_backup "$@" ;;
+  monitor) shift; cmd_monitor "$@" ;;
   pkg)     shift; cmd_pkg "$@" ;;
   key)     shift; cmd_key "$@" ;;
   ""|-h|--help|help) usage ;;

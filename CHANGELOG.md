@@ -55,3 +55,13 @@ Les retouches cosmétiques (prompt, alias, textes) ne créent pas de version.
   - `status`, `update [url|fichier]`, `quarantine [list|clear|restore]`, `watch` (boucle 10 s)
   - `rcS` lance un scan de surveillance en tâche de fond (`/var/log/av.log`)
 - test VM : `build/test-pro-av.sh` (pro enable + kptr=2, EICAR + |sh détectés/quarantaine, rescan propre)
+
+## 0.8 — backups + moniteur (version courante)
+- **`backups:`** dans `system.yaml` : `name`, `path` (dossier), `dest`, `every` (30m/1h/1d), `keep`
+  - `osctl backup run [nom]` : `tar -czf dest/<nom>-<stamp>.tar.gz`, **rétention** (supprime les plus anciens)
+  - `osctl backup tick` (appelé par `rcS` toutes les 60 s) : ne lance que si l'intervalle est écoulé
+  - `osctl backup list` : NOM / SOURCE / DEST / EVERY / KEEP
+- **`monitor:`** dans `system.yaml` : `disk_min_pct`, `mem_min_mb`
+  - `osctl monitor` : disque racine (df), RAM disponible (`MemAvailable`), services déclarés non actifs
+  - `rcS` : `osctl monitor` toutes les 60 s → `/var/log/monitor.log`, `backup tick` → `/var/log/backup.log`
+- test VM : `build/test-backup.sh` (run, rétention keep=3, contenu de l'archive, monitor OK, tick sans relance)
